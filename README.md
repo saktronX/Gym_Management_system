@@ -111,6 +111,21 @@ The project manages the following entities:
 * Maintenance Records
 * Lockers
 
+The Gym Management System uses **MySQL** as its relational database. Database design, schema creation, data management, and migrations were performed using **XAMPP** and **phpMyAdmin**.
+
+### Database Files
+
+- [schema.sql](database/schema.sql) initializes a fresh database for the current GymOS app.
+- [gym_management.sql](database/gym_management.sql) contains the original project database schema.
+- [migrate_v2.sql](database/migrate_v2.sql) and [migrate_v3.sql](database/migrate_v3.sql) upgrade existing databases.
+- [MIGRATION_NOTES.md](database/MIGRATION_NOTES.md) explains the v2 migration.
+
+### Entity Relationship Diagram
+
+The following ER diagram illustrates the database structure and relationships between the project's tables.
+
+![ER Diagram](assets/er_diagram.png)
+
 ---
 
 ## 🌐 REST API Overview
@@ -168,7 +183,6 @@ assets/payments.png
 
 ## 🔮 Future Enhancements
 
-* User Authentication
 * Role-Based Access Control
 * Attendance Tracking
 * Workout Schedule Management
@@ -212,12 +226,24 @@ This project is licensed under the **MIT License**.
 
 ---
 
-## 👨‍💻 Author
+## 👥 Contributors
 
 ### Saksham Verma
-
+- Full-stack application development
+- Backend API development
+- Frontend implementation
+- Project architecture
 * GitHub: https://github.com/saktronX
 * LinkedIn: https://www.linkedin.com/in/saksham-verma22/
+
+### Anant Singh Kushwaha
+- Database schema design and improvements
+- Relational database normalization
+- Entity Relationship (ER) Diagram
+- Foreign key relationships and schema updates
+- Database documentation
+* GitHub: https://github.com/Anant2k05
+* LinkedIn: https://www.linkedin.com/in/anant-s-kushwaha-24310b1a1/
 
 ---
 
