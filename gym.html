@@ -55,7 +55,7 @@
             required
           />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center">
+        <button type="submit" class="btn btn-primary" id="loginSubmit" style="width:100%;justify-content:center" disabled>
           Sign In
         </button>
       </form>
@@ -162,26 +162,6 @@
           Payments
         </button>
 
-        <div class="nav-label">Plans</div>
-
-        <button
-          type="button"
-          class="tab-btn"
-          data-tab-target="enrollment"
-          aria-selected="false"
-          id="tab-enrollment"
-        >
-          <!-- File text icon -->
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-            <polyline points="14 2 14 8 20 8"/>
-            <line x1="16" y1="13" x2="8" y2="13"/>
-            <line x1="16" y1="17" x2="8" y2="17"/>
-            <polyline points="10 9 9 9 8 9"/>
-          </svg>
-          Enrollment
-        </button>
-
       </nav>
       <!-- /.sidebar-nav -->
 
@@ -199,6 +179,7 @@
 
     </aside>
     <!-- /.sidebar -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
 
 
     <!-- ────────────────────────────────────────────────────────────────────
@@ -208,6 +189,12 @@
 
       <!-- ── Topbar ──────────────────────────────────────────────────────── -->
       <header class="topbar">
+        <button type="button" class="topbar-bell nav-toggle" id="toggleSidebar"
+          aria-label="Menu" aria-controls="sidebar" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16"/>
+          </svg>
+        </button>
 
         <div class="topbar-search">
           <svg class="topbar-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px">
@@ -305,7 +292,7 @@
               <div class="stat-label">Total Revenue</div>
               <div class="stat-trend up">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:11px;height:11px"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-                All time
+                Completed payments · All time
               </div>
             </div>
 
@@ -318,9 +305,8 @@
                   <line x1="16" y1="17" x2="8" y2="17"/>
                 </svg>
               </div>
-              <div class="stat-value" id="dashActivePlans">3</div>
+              <div class="stat-value" id="dashActivePlans">—</div>
               <div class="stat-label">Membership Plans</div>
-              <div class="stat-trend neutral">Basic · Premium · Pro</div>
             </div>
 
           </div>
@@ -354,8 +340,6 @@
               type="button"
               class="qa-btn green"
               id="qaAddTrainer"
-              onclick="document.querySelector('[data-tab-target=trainers]').click()"
-              title="Go to Trainers"
             >
               <div class="qa-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px">
@@ -391,25 +375,17 @@
               </div>
             </button>
 
-            <button
-              type="button"
-              class="qa-btn purple"
-              id="qaNewEnrollment"
-              onclick="document.querySelector('[data-tab-target=enrollment]').click()"
-              title="Go to Enrollment"
-            >
-              <div class="qa-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <polyline points="14 2 14 8 20 8"/>
-                  <line x1="16" y1="13" x2="8" y2="13"/>
-                  <line x1="16" y1="17" x2="8" y2="17"/>
+            <button type="button" class="qa-btn purple" id="qaExpiringMembers">
+              <span class="qa-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                  <circle cx="12" cy="12" r="9"/>
+                  <path d="M12 7v5l3 2"/>
                 </svg>
-              </div>
-              <div class="qa-text">
-                <div class="qa-label">New Enrollment</div>
-                <div class="qa-sub">Enroll a member</div>
-              </div>
+              </span>
+              <span class="qa-text">
+                <span class="qa-label">Expiring Soon</span>
+                <span class="qa-sub" id="dashExpiringCount">View memberships</span>
+              </span>
             </button>
 
           </div>
@@ -419,17 +395,24 @@
           <div class="charts-row">
 
             <div class="chart-card">
-              <div class="chart-title">Revenue Over Time</div>
-              <div style="position:relative;height:220px">
-                <canvas id="revenueChart"></canvas>
+              <div class="revenue-chart-header">
+                <div>
+                  <h2 class="chart-title">Revenue Over Time</h2>
+                  <p class="revenue-chart-summary" id="revenueChartSummary" role="status"></p>
+                </div>
+                <label class="revenue-range" for="revenueRange">
+                  Date range
+                  <select id="revenueRange">
+                    <option value="30">Last 30 days</option>
+                    <option value="90">Last 90 days</option>
+                    <option value="all" selected>All time</option>
+                  </select>
+                </label>
               </div>
-            </div>
-
-            <div class="chart-card">
-              <div class="chart-title">Enrollment Breakdown</div>
-              <div style="position:relative;height:220px">
-                <canvas id="enrollmentChart"></canvas>
+              <div class="revenue-chart-plot" id="revenueChartPlot" hidden>
+                <canvas id="revenueChart" role="img" aria-label="Revenue from completed payments over time" aria-describedby="revenueChartSummary"></canvas>
               </div>
+              <p class="revenue-chart-empty" id="revenueChartEmpty" hidden></p>
             </div>
 
           </div>
@@ -442,8 +425,12 @@
             <div class="section-card">
               <div class="section-head">
                 <h3>Membership Plans</h3>
-                <span style="font-size:11px;color:var(--muted);font-weight:500">Auto-loaded from DB</span>
+                <div class="plan-actions">
+                  <button type="button" class="btn btn-secondary btn-sm" id="refreshPlansBtn">Refresh</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="addPlanBtn">Add Plan</button>
+                </div>
               </div>
+              <p class="plan-notice" id="planCatalogNotice" role="status" hidden></p>
               <div id="plansGrid"></div>
             </div>
 
@@ -454,7 +441,7 @@
                 <button
                   type="button"
                   class="btn btn-secondary btn-sm"
-                  onclick="document.querySelector('[data-tab-target=payments]').click()"
+                  id="viewAllPaymentsBtn"
                 >View all</button>
               </div>
               <div id="recentPaymentsList" class="recent-list">
@@ -480,45 +467,34 @@
       <h1 class="mem-title">Members</h1>
       <p class="mem-subtitle">Manage all gym members from one place.</p>
     </div>
-    <button type="button" class="mem-btn mem-btn-primary" id="memHeaderAddBtn">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Add Member
-    </button>
   </header>
 
   <div id="membersNotice" class="mem-notice" role="alert" hidden></div>
 
-  <!-- Statistics -->
-  <div class="mem-stats" id="memStats">
-    <article class="mem-stat-card mem-stat-green">
-      <div class="mem-stat-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      </div>
-      <div class="mem-stat-value" id="memStatActive">—</div>
-      <div class="mem-stat-label">Active Members</div>
-    </article>
-    <article class="mem-stat-card mem-stat-orange">
-      <div class="mem-stat-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      </div>
-      <div class="mem-stat-value" id="memStatExpiring">—</div>
-      <div class="mem-stat-label">Expiring Soon</div>
-    </article>
-    <article class="mem-stat-card mem-stat-red">
-      <div class="mem-stat-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-      </div>
-      <div class="mem-stat-value" id="memStatExpired">—</div>
-      <div class="mem-stat-label">Expired</div>
-    </article>
-    <article class="mem-stat-card mem-stat-gray">
-      <div class="mem-stat-icon">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-      </div>
-      <div class="mem-stat-value" id="memStatNoMembership">—</div>
-      <div class="mem-stat-label">No Membership</div>
-    </article>
+  <div class="mem-status-filters" id="memStatusFilters" role="group" aria-label="Filter members by membership status">
+    <button type="button" class="mem-status-filter" data-member-status="all" aria-pressed="true">
+      All members <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="active" aria-pressed="false">
+      Active <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="expiring" aria-pressed="false">
+      Expiring soon <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="frozen" aria-pressed="false">
+      Frozen <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="expired" aria-pressed="false">
+      Expired <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="cancelled" aria-pressed="false">
+      Cancelled <span class="mem-status-count">—</span>
+    </button>
+    <button type="button" class="mem-status-filter" data-member-status="no-membership" aria-pressed="false">
+      No membership <span class="mem-status-count">—</span>
+    </button>
   </div>
+  <p class="mem-status-announcement" id="memStatusAnnouncement" role="status"></p>
 
   <!-- Toolbar -->
   <div class="mem-toolbar">
@@ -527,19 +503,8 @@
       <input type="search" id="memSearchInput" class="mem-search-input" placeholder="Search by name, phone, email, or membership…" aria-label="Search members" autocomplete="off" />
     </div>
     <div class="mem-toolbar-actions">
-      <select id="memStatusFilter" class="mem-select" aria-label="Filter by status">
-        <option value="all">All Status</option>
-        <option value="active">Active</option>
-        <option value="expiring">Expiring</option>
-        <option value="expired">Expired</option>
-        <option value="no-membership">No Membership</option>
-      </select>
       <select id="memPlanFilter" class="mem-select" aria-label="Filter by plan">
         <option value="all">All Plans</option>
-        <option value="silver">Silver</option>
-        <option value="gold">Gold</option>
-        <option value="platinum">Platinum</option>
-        <option value="custom">Custom</option>
       </select>
       <button type="button" class="mem-btn mem-btn-ghost" id="memRefreshBtn" title="Refresh members">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -637,25 +602,29 @@
 
             <div class="section-head">
               <h3>Trainer Roster</h3>
-              <span style="font-size:11px;color:var(--muted);font-weight:500" id="trainerCountBadge">Loading…</span>
+              <span class="directory-count" id="trainerCountBadge" role="status">Loading…</span>
+            </div>
+
+            <div class="directory-filters">
+              <label class="directory-filter directory-filter-search">
+                Search trainers
+                <input type="search" id="trainerSearch" placeholder="Name, email, or phone" autocomplete="off">
+              </label>
+              <label class="directory-filter">
+                Specialization
+                <select id="trainerSpecialtyFilter">
+                  <option value="">All specializations</option>
+                </select>
+              </label>
+              <button type="button" class="btn btn-secondary" id="clearTrainerFilters">Clear filters</button>
+              <button type="button" class="btn btn-secondary" id="refreshTrainersBtn">Refresh</button>
             </div>
 
             <!-- Trainer Grid (populated by JS renderTrainers) -->
             <div id="trainerList" class="trainer-grid"></div>
 
             <!-- Empty State -->
-            <div id="trainerEmptyState" class="empty" style="padding:48px 20px">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-                   style="width:40px;height:40px;color:var(--light);margin:0 auto 12px;display:block">
-                <path d="M18 8h1a4 4 0 0 1 0 8h-1"/>
-                <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/>
-                <line x1="6"  y1="1" x2="6"  y2="4"/>
-                <line x1="10" y1="1" x2="10" y2="4"/>
-                <line x1="14" y1="1" x2="14" y2="4"/>
-              </svg>
-              <div style="font-size:14px;font-weight:600;color:var(--txt);margin-bottom:4px">No trainers yet</div>
-              <div style="font-size:12px">Click <strong>Add Trainer</strong> to onboard your first trainer.</div>
-            </div>
+            <p id="trainerEmptyState" class="empty" hidden></p>
 
           </div>
           <!-- /.section-card -->
@@ -664,9 +633,8 @@
         <!-- /trainers -->
 
 
-        <!-- ── Add Trainer Modal ──────────────────────────────────────── -->
-        <div id="trainerFormModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="trainerFormTitle">
-          <div class="modal-panel">
+        <!-- ── Trainer Form ───────────────────────────────────────────── -->
+        <dialog id="trainerFormModal" class="modal-panel form-dialog" aria-labelledby="trainerFormTitle">
 
             <div class="modal-header">
               <h2 id="trainerFormTitle">Add New Trainer</h2>
@@ -674,12 +642,13 @@
             </div>
 
             <div class="modal-body">
+              <div id="trainerFormNotice" class="notice" role="alert"></div>
               <form id="trainerForm" novalidate>
 
                 <div class="grid">
                   <div class="field">
                     <label for="trainerName">Full Name <span style="color:var(--d)">*</span></label>
-                    <input type="text" id="trainerName" name="trainerName" placeholder="e.g. Arjun Mehta" required />
+                    <input type="text" id="trainerName" name="trainerName" placeholder="e.g. Arjun Mehta" required autofocus />
                   </div>
                   <div class="field">
                     <label for="specialization">Specialization</label>
@@ -714,8 +683,7 @@
               </button>
             </div>
 
-          </div>
-        </div>
+        </dialog>
         <!-- /#trainerFormModal -->
 
 
@@ -757,28 +725,58 @@
 
             <div class="section-head">
               <h3>Transaction History</h3>
-              <span style="font-size:11px;color:var(--muted);font-weight:500" id="paymentCountBadge">Loading…</span>
+              <span class="directory-count" id="paymentCountBadge" role="status"></span>
             </div>
 
-            <!-- Loader -->
+            <div class="directory-filters">
+              <label class="directory-filter directory-filter-search">
+                Member name
+                <input type="search" id="paymentSearch" placeholder="Search members" autocomplete="off">
+              </label>
+              <label class="directory-filter">
+                Status
+                <select id="paymentStatusFilter">
+                  <option value="">All statuses</option>
+                  <option value="completed">Completed</option>
+                  <option value="pending">Pending</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </label>
+              <label class="directory-filter">
+                From
+                <input type="date" id="paymentFrom">
+              </label>
+              <label class="directory-filter">
+                To
+                <input type="date" id="paymentTo">
+              </label>
+              <button type="button" class="btn btn-secondary" id="clearPaymentFilters">Clear filters</button>
+            </div>
+
+            <p id="paymentsFetchError" class="payment-fetch-error" role="alert" hidden></p>
+
             <div id="paymentsLoader" style="display:none;align-items:center;gap:10px;padding:32px;color:var(--muted);font-size:13px">
               <div class="loader"></div>
               <span>Fetching payment records…</span>
             </div>
 
-            <!-- Payment List — JS renders <li> items into this <ul> -->
-            <ul id="paymentHistory" style="list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:0"></ul>
-
-            <!-- Empty State -->
-            <div id="paymentEmptyState" class="empty" style="padding:48px 20px">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-                   style="width:40px;height:40px;color:var(--light);margin:0 auto 12px;display:block">
-                <rect x="1" y="4" width="22" height="16" rx="2" ry="2"/>
-                <line x1="1" y1="10" x2="23" y2="10"/>
-              </svg>
-              <div style="font-size:14px;font-weight:600;color:var(--txt);margin-bottom:4px">No payments yet</div>
-              <div style="font-size:12px">Click <strong>Record Payment</strong> to log your first transaction.</div>
+            <div class="payment-table-scroll" id="paymentTableScroll" role="region" aria-label="Transaction history" tabindex="0" hidden>
+              <table class="payment-table">
+                <thead id="paymentSortHeaders">
+                  <tr>
+                    <th scope="col"><button type="button" data-payment-sort="member">Member</button></th>
+                    <th scope="col"><button type="button" data-payment-sort="plan">Plan</button></th>
+                    <th scope="col" class="payment-amount"><button type="button" data-payment-sort="amount">Amount</button></th>
+                    <th scope="col" aria-sort="descending"><button type="button" data-payment-sort="date">Date</button></th>
+                    <th scope="col"><button type="button" data-payment-sort="method">Method</button></th>
+                    <th scope="col"><button type="button" data-payment-sort="status">Status</button></th>
+                  </tr>
+                </thead>
+                <tbody id="paymentHistory"></tbody>
+              </table>
             </div>
+
+            <p id="paymentEmptyState" class="empty payment-empty" hidden></p>
 
           </div>
           <!-- /.section-card -->
@@ -861,140 +859,6 @@
         <!-- /#paymentFormModal -->
 
 
-        <!-- ══════════════════════════════════════════════════════════════
-             ENROLLMENT TAB
-        ═══════════════════════════════════════════════════════════════ -->
-        <section data-tab-content="enrollment">
-
-          <!-- Page Header -->
-          <div class="page-header">
-            <div>
-              <div class="page-title">Enrollment</div>
-              <div class="page-sub">Assign members to membership plans and track active subscriptions.</div>
-            </div>
-            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-              <button type="button" class="btn btn-secondary" id="fetchEnrollmentsBtn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px">
-                  <polyline points="1 4 1 10 7 10"/>
-                  <path d="M3.51 15a9 9 0 1 0 .49-4.95"/>
-                </svg>
-                Refresh
-              </button>
-              <button type="button" class="btn btn-primary" id="openEnrollmentFormBtn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px">
-                  <line x1="12" y1="5" x2="12" y2="19"/>
-                  <line x1="5" y1="12" x2="19" y2="12"/>
-                </svg>
-                New Enrollment
-              </button>
-            </div>
-          </div>
-
-          <!-- Notice -->
-          <div id="enrollmentNotice" class="notice" role="alert"></div>
-
-          <!-- Enrollment Card -->
-          <div class="section-card">
-
-            <div class="section-head">
-              <h3>Active Subscriptions</h3>
-              <span style="font-size:11px;color:var(--muted);font-weight:500" id="enrollmentCountBadge">Loading…</span>
-            </div>
-
-            <!-- Loader -->
-            <div id="enrollmentsLoader" style="display:none;align-items:center;gap:10px;padding:32px;color:var(--muted);font-size:13px">
-              <div class="loader"></div>
-              <span>Fetching enrollment records…</span>
-            </div>
-
-            <!-- Enrollment Grid — JS renders cards into this div -->
-            <div id="enrollmentList" class="enrollment-grid"></div>
-
-            <!-- Empty State -->
-            <div id="enrollmentEmptyState" class="empty" style="padding:48px 20px">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-                   style="width:40px;height:40px;color:var(--light);margin:0 auto 12px;display:block">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                <polyline points="14 2 14 8 20 8"/>
-                <line x1="16" y1="13" x2="8" y2="13"/>
-                <line x1="16" y1="17" x2="8" y2="17"/>
-                <polyline points="10 9 9 9 8 9"/>
-              </svg>
-              <div style="font-size:14px;font-weight:600;color:var(--txt);margin-bottom:4px">No enrollments yet</div>
-              <div style="font-size:12px">Click <strong>New Enrollment</strong> to assign a member to a plan.</div>
-            </div>
-
-          </div>
-          <!-- /.section-card -->
-
-        </section>
-        <!-- /enrollment -->
-
-
-        <!-- ── New Enrollment Modal ───────────────────────────────────── -->
-        <div id="enrollmentFormModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="enrollmentFormTitle">
-          <div class="modal-panel">
-
-            <div class="modal-header">
-              <h2 id="enrollmentFormTitle">New Enrollment</h2>
-              <button type="button" class="modal-close" id="closeEnrollmentFormBtn" aria-label="Close modal">✕</button>
-            </div>
-
-            <div class="modal-body">
-              <form id="enrollmentForm" novalidate>
-
-                <div class="grid">
-                  <div class="field">
-                    <label for="enrollMemberId">Member <span style="color:var(--d)">*</span></label>
-                    <select id="enrollMemberId" name="enrollMemberId" required>
-                      <option value="">Select Member</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="enrollPlanId">Membership Plan <span style="color:var(--d)">*</span></label>
-                    <select id="enrollPlanId" name="enrollPlanId" required>
-                      <option value="">Select Plan</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="enrollStartDate">Start Date <span style="color:var(--d)">*</span></label>
-                    <input type="date" id="enrollStartDate" name="enrollStartDate" required />
-                  </div>
-                  <div class="field">
-                    <label for="enrollEndDate">End Date <span style="color:var(--d)">*</span></label>
-                    <input type="date" id="enrollEndDate" name="enrollEndDate" required />
-                  </div>
-                  <div class="field" style="grid-column:1/-1">
-                    <label for="enrollStatus">Status <span style="color:var(--d)">*</span></label>
-                    <select id="enrollStatus" name="enrollStatus" required>
-                      <option value="">Select Status</option>
-                      <option value="Active">Active</option>
-                      <option value="Inactive">Inactive</option>
-                      <option value="Expired">Expired</option>
-                    </select>
-                  </div>
-                </div>
-
-              </form>
-            </div>
-
-            <div class="modal-footer">
-              <button type="button" class="btn btn-secondary" id="cancelEnrollmentFormBtn">Cancel</button>
-              <button type="submit" form="enrollmentForm" class="btn btn-primary" id="submitEnrollmentFormBtn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px">
-                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
-                  <polyline points="17 21 17 13 7 13 7 21"/>
-                  <polyline points="7 3 7 8 15 8"/>
-                </svg>
-                Save Enrollment
-              </button>
-            </div>
-
-          </div>
-        </div>
-        <!-- /#enrollmentFormModal -->
-
-
       </main>
       <!-- /.page-content -->
 
@@ -1003,6 +867,62 @@
 
   </div>
   <!-- /#appContainer -->
+
+  <dialog id="planFormDialog" class="modal-panel form-dialog" aria-labelledby="planFormTitle">
+    <div class="modal-header">
+      <h2 id="planFormTitle">Add Plan</h2>
+      <button type="button" class="modal-close" id="closePlanDialog" aria-label="Close plan form">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="planFormNotice" class="notice" role="alert"></div>
+      <form id="planForm">
+        <div class="grid">
+          <div class="field plan-form-wide">
+            <label for="planName">Plan name</label>
+            <input type="text" id="planName" required autofocus>
+          </div>
+          <div class="field">
+            <label for="planFee">Price (₹)</label>
+            <input type="number" id="planFee" min="0.01" step="0.01" required>
+          </div>
+          <div class="field">
+            <label for="planDuration">Duration (months)</label>
+            <input type="number" id="planDuration" min="1" step="1" required>
+          </div>
+          <div class="field plan-form-wide">
+            <label for="planDescription">Description (optional)</label>
+            <textarea id="planDescription" rows="3" maxlength="100"></textarea>
+          </div>
+        </div>
+      </form>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary" id="cancelPlanForm">Cancel</button>
+      <button type="submit" form="planForm" class="btn btn-primary" id="savePlanBtn">Save Plan</button>
+    </div>
+  </dialog>
+
+  <dialog id="paymentDrawer" class="payment-drawer" aria-labelledby="paymentDrawerTitle">
+    <div class="payment-drawer-inner">
+      <button type="button" class="mem-drawer-close" id="closePaymentDrawer" aria-label="Close payment details" autofocus>✕</button>
+      <header class="payment-drawer-header">
+        <h2 id="paymentDrawerTitle">Payment details</h2>
+        <p id="paymentDrawerReference"></p>
+        <strong id="paymentDrawerAmount"></strong>
+        <span id="paymentDrawerStatus" class="badge"></span>
+      </header>
+      <dl class="mem-drawer-dl payment-drawer-details">
+        <div><dt>Member</dt><dd id="paymentDrawerMember"></dd></div>
+        <div><dt>Plan</dt><dd id="paymentDrawerPlan"></dd></div>
+        <div><dt>Date</dt><dd id="paymentDrawerDate"></dd></div>
+        <div><dt>Method</dt><dd id="paymentDrawerMethod"></dd></div>
+      </dl>
+      <footer class="payment-drawer-footer">
+        <p id="paymentDrawerError" class="payment-fetch-error" role="alert" hidden></p>
+        <button type="button" class="btn btn-danger-soft" id="deleteDrawerPayment">Delete payment</button>
+      </footer>
+    </div>
+  </dialog>
 
 
   <!-- ═══════════════════════════════════════════════════════════════════════
@@ -1096,7 +1016,8 @@
       </section>
 
       <footer class="mem-drawer-footer">
-        <button type="button" class="mem-btn mem-btn-primary" id="memDrawerEditBtn">Edit Member</button>
+        <button type="button" class="mem-btn mem-btn-primary" id="memDrawerEditBtn">Edit Profile</button>
+        <button type="button" class="mem-btn mem-btn-secondary" id="memDrawerManageBtn">Manage Membership</button>
         <button type="button" class="mem-btn mem-btn-danger" id="memDrawerDeleteBtn">Delete Member</button>
         <button type="button" class="mem-btn mem-btn-secondary" id="memDrawerCloseFooterBtn">Close</button>
       </footer>
@@ -1199,7 +1120,7 @@
 <div id="editMemberModal" class="mem-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="editMemberTitle">
   <div class="mem-modal">
     <header class="mem-modal-header">
-      <h2 id="editMemberTitle">Edit Member</h2>
+      <h2 id="editMemberTitle">Edit Profile</h2>
       <button type="button" class="mem-modal-close" id="cancelEditBtn" aria-label="Close">✕</button>
     </header>
     <div class="mem-modal-body">
@@ -1241,6 +1162,138 @@
     <footer class="mem-modal-footer">
       <button type="button" class="mem-btn mem-btn-secondary" id="cancelEditMemberBtn">Cancel</button>
       <button type="submit" form="editMemberForm" class="mem-btn mem-btn-primary" id="saveEditBtn">Save Changes</button>
+    </footer>
+  </div>
+</div>
+
+<!-- Manage Membership Modal -->
+<div id="manageMembershipModal" class="mem-modal-overlay" role="dialog" aria-modal="true" aria-labelledby="manageMembershipTitle">
+  <div class="mem-modal mem-modal-lg">
+    <header class="mem-modal-header">
+      <h2 id="manageMembershipTitle">Manage Membership</h2>
+      <button type="button" class="mem-modal-close" id="manageMembershipCloseBtn" aria-label="Close">✕</button>
+    </header>
+    <div class="mem-modal-body">
+      <div id="manageMembershipNotice" class="mem-notice" role="alert" hidden></div>
+      <input type="hidden" id="manageMembershipMemberId" />
+
+      <section class="mem-membership-current">
+        <h3 class="mem-form-section-title">Current Membership</h3>
+        <dl class="mem-membership-dl" id="manageMembershipCurrent">
+          <div><dt>Current Plan</dt><dd id="mmcPlan">—</dd></div>
+          <div><dt>Status</dt><dd id="mmcStatus">—</dd></div>
+          <div><dt>Start Date</dt><dd id="mmcStart">—</dd></div>
+          <div><dt>Expiry Date</dt><dd id="mmcExpiry">—</dd></div>
+          <div><dt>Remaining Days</dt><dd id="mmcRemaining">—</dd></div>
+        </dl>
+      </section>
+
+      <form id="manageMembershipForm" novalidate>
+        <section class="mem-form-section">
+          <h3 class="mem-form-section-title">Membership Action</h3>
+          <div class="mem-field">
+            <label for="mmcAction">Action</label>
+            <select id="mmcAction" name="mmcAction">
+              <option value="renew">Renew Membership</option>
+              <option value="upgrade">Upgrade Plan</option>
+              <option value="downgrade">Downgrade Plan</option>
+              <option value="freeze">Freeze Membership</option>
+              <option value="cancel">Cancel Membership</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcPlanSection">
+          <h3 class="mem-form-section-title">Plan Selection</h3>
+          <div class="mem-field">
+            <label for="mmcPlanId">Membership Plan <span class="mem-req">*</span></label>
+            <select id="mmcPlanId" name="mmcPlanId">
+              <option value="">Select plan</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcDatesSection">
+          <h3 class="mem-form-section-title">Effective Date</h3>
+          <div class="mem-field">
+            <label for="mmcEffectiveDate">Effective Date <span class="mem-req">*</span></label>
+            <input type="date" id="mmcEffectiveDate" name="mmcEffectiveDate" />
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcDurationSection">
+          <h3 class="mem-form-section-title">Duration</h3>
+          <div class="mem-field">
+            <label for="mmcDuration">Duration <span class="mem-req">*</span></label>
+            <select id="mmcDuration" name="mmcDuration">
+              <option value="" selected>Use plan duration</option>
+              <option value="1">1 Month</option>
+              <option value="3">3 Months</option>
+              <option value="6">6 Months</option>
+              <option value="12">12 Months</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcFreezeSection" hidden>
+          <h3 class="mem-form-section-title">Freeze Details</h3>
+          <div class="mem-form-grid">
+            <div class="mem-field">
+              <label for="mmcFreezeUntil">Freeze Until <span class="mem-req">*</span></label>
+              <input type="date" id="mmcFreezeUntil" name="mmcFreezeUntil" />
+            </div>
+            <div class="mem-field mem-field-full">
+              <label for="mmcFreezeReason">Reason</label>
+              <textarea id="mmcFreezeReason" name="mmcFreezeReason" rows="3" placeholder="Reason for freezing membership"></textarea>
+            </div>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcPaymentSection">
+          <h3 class="mem-form-section-title">Payment Summary</h3>
+          <div class="mem-payment-summary" id="mmcPaymentSummary">
+            <div class="mem-payment-row">
+              <span>Plan Price</span>
+              <span id="mmcPlanPrice">₹0</span>
+            </div>
+            <div class="mem-payment-row">
+              <span>Discount</span>
+              <div class="mem-field mem-field-inline">
+                <input type="number" id="mmcDiscount" name="mmcDiscount" min="0" step="0.01" value="0" placeholder="0" />
+              </div>
+            </div>
+            <div class="mem-payment-row">
+              <span>Tax <span class="mem-optional">(optional)</span></span>
+              <div class="mem-field mem-field-inline">
+                <input type="number" id="mmcTax" name="mmcTax" min="0" step="0.01" value="0" placeholder="0" />
+              </div>
+            </div>
+            <div class="mem-payment-row mem-payment-total">
+              <span>Final Amount</span>
+              <strong id="mmcFinalAmount">₹0</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcNotesSection">
+          <h3 class="mem-form-section-title">Notes</h3>
+          <div class="mem-field">
+            <label for="mmcNotes">Notes</label>
+            <textarea id="mmcNotes" name="mmcNotes" rows="3" placeholder="Optional notes for this membership change"></textarea>
+          </div>
+        </section>
+
+        <section class="mem-form-section" id="mmcCancelSection" hidden>
+          <div class="mem-cancel-warning">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <p>Cancelling will set the membership status to <strong>Cancelled</strong>. The member profile, payments, and history will be preserved.</p>
+          </div>
+        </section>
+      </form>
+    </div>
+    <footer class="mem-modal-footer">
+      <button type="button" class="mem-btn mem-btn-secondary" id="manageMembershipCancelBtn">Cancel</button>
+      <button type="button" class="mem-btn mem-btn-primary" id="manageMembershipConfirmBtn">Confirm Membership Update</button>
     </footer>
   </div>
 </div>

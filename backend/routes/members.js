@@ -476,13 +476,22 @@ router.post("/:id/renew", async (req, res) => {
       paymentDate: payment_date || todayISO(),
     });
 
+    const membership = shapeMembershipPayload({
+      enrollment_id: result.enrollment_id,
+      plan_id: plan.plan_id,
+      plan_name: plan.plan_name,
+      plan_fee: plan.fee,
+      status: "Active",
+      start_date: startDate,
+      end_date: endDate,
+      notes,
+    });
     await connection.commit();
-    const enrollment = await getLatestEnrollment(db, id);
     res.json({
       success: true,
       message: "Membership renewed successfully.",
       ...result,
-      membership: shapeMembershipPayload(enrollment),
+      membership,
     });
   } catch (err) {
     await connection.rollback();

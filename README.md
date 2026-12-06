@@ -1,6 +1,6 @@
 # 🏋️ Gym Management System
 
-A full-stack **Gym Management System** designed to simplify the day-to-day operations of a fitness center. The application provides an intuitive interface for managing members, trainers, membership plans, enrollments, and payments while using a RESTful backend API and a MySQL database for reliable data management.
+A full-stack **Gym Management System** designed to simplify the day-to-day operations of a fitness center. The application provides an intuitive interface for managing members, trainers, membership plans, and payments while using a RESTful backend API and a MySQL database for reliable data management.
 
 This project demonstrates full-stack web development concepts including CRUD operations, RESTful API development, relational database design, and responsive web interfaces.
 
@@ -11,8 +11,7 @@ This project demonstrates full-stack web development concepts including CRUD ope
 * 📊 Dashboard with gym management overview
 * 👥 Member Management (Create, Read, Update, Delete)
 * 🏋️ Trainer Management
-* 💳 Membership Plan Management
-* 📝 Member Enrollment
+* 💳 Membership Plan Management (within Members)
 * 💰 Payment Management
 * 🗄️ MySQL Database Integration
 * 🔄 RESTful API Architecture
@@ -47,100 +46,55 @@ This project demonstrates full-stack web development concepts including CRUD ope
 
 ---
 
-## 📂 Project Structure
+## Project structure
 
-```text
-Gym_Management_System/
-│
-├── backend/
-│   ├── routes/
-│   ├── config/
-│   ├── node_modules/
-│   ├── package.json
-│   ├── server.js
-│   └── .env
-│
-├── frontend/
-│   ├── css/
-│   ├── js/
-│   ├── images/
-│   ├── pages/
-│   └── index.html
-│
-├── database/
-│   └── gym_management.sql
-│
-├── README.md
-├── .gitignore
-└── LICENSE
-```
+- `gym.html`, `gym.css`, `gym.js`, and `members.*` contain the frontend.
+- `backend/` contains the Express API and MySQL connection.
+- `database/schema.sql` initializes a fresh database. The numbered migrations are for existing installations.
 
----
+## Getting started
 
-## 🚀 Getting Started
+Use Node.js 20 or later and a running MySQL 8.0.14 or newer server. Run these commands from the repository root.
 
-### 1. Clone the Repository
+### 1. Install backend dependencies
 
 ```bash
-git clone https://github.com/saktronX/Gym_Management_system.git
+npm ci --prefix backend
 ```
 
-### 2. Navigate to the Project
+### 2. Initialize MySQL
+
+For a fresh install, create an empty database and load the schema. The schema includes a starter gym and main branch, both with ID `1`.
 
 ```bash
-cd Gym_Management_system
+mysql --protocol=TCP -h 127.0.0.1 -u root -e 'CREATE DATABASE Gym_Management_System'
+mysql --protocol=TCP -h 127.0.0.1 -u root Gym_Management_System < database/schema.sql
 ```
 
-### 3. Install Backend Dependencies
+Add `-p` if your MySQL account has a password. If you already have GymOS data, keep using that database and apply only the numbered migrations that your schema still needs.
+
+### 3. Configure the admin login and start the app
+
+Choose a password of at least 12 characters. The command prompts for it without displaying it and passes only its hash to GymOS.
 
 ```bash
-cd backend
-npm install
+export GYMOS_ADMIN_USERNAME=admin
+GYMOS_ADMIN_PASSWORD_HASH="$(
+  printf 'GymOS admin password: ' >&2
+  IFS= read -rs gymos_password
+  printf '\n' >&2
+  printf '%s' "$gymos_password" | node backend/hash-password.js
+)"
+export GYMOS_ADMIN_PASSWORD_HASH
+
+npm start --prefix backend
 ```
 
-### 4. Configure Environment Variables
+Open [GymOS](http://localhost:5001/gym.html), sign in, and add your first membership plan from the dashboard. Express serves both the frontend and the API on port `5001`.
 
-Create a `.env` file inside the `backend` folder.
+The database defaults to `Gym_Management_System` on `localhost` with MySQL user `root`. Set `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME` if your setup differs. To reuse settings between terminal sessions, put the variables in an ignored `backend/.env` file and run `node --env-file=backend/.env backend/server.js`.
 
-```env
-DB_HOST=localhost
-DB_USER=your_username
-DB_PASSWORD=your_password
-DB_NAME=gym_management
-PORT=5000
-```
-
-### 5. Import the Database
-
-Import the provided SQL file into your local MySQL server.
-
-Example:
-
-```sql
-CREATE DATABASE gym_management;
-```
-
-Then import the SQL file using MySQL Workbench or phpMyAdmin.
-
-### 6. Start the Server
-
-```bash
-npm start
-```
-
-or
-
-```bash
-node server.js
-```
-
-The backend will start on:
-
-```
-http://localhost:5000
-```
-
-Open the frontend in your browser to begin using the application.
+GymOS supports one configured administrator. Sessions expire after eight hours, and restarting the server signs out all browsers. For an HTTPS deployment, set `NODE_ENV=production` and `GYMOS_APP_ORIGIN` to the public HTTPS origin. The server binds to loopback by default.
 
 ---
 
@@ -152,7 +106,6 @@ The project manages the following entities:
 * Trainers
 * Membership Plans
 * Payments
-* Enrollments
 * Classes
 * Gym Branches
 * Maintenance Records
@@ -171,9 +124,9 @@ The project manages the following entities:
 | GET    | `/trainers`    | Get trainers       |
 | POST   | `/trainers`    | Add trainer        |
 | GET    | `/plans`       | Membership plans   |
+| GET    | `/members/memberships` | Latest membership per member |
 | GET    | `/payments`    | Payment records    |
 | POST   | `/payments`    | Add payment        |
-| GET    | `/enrollments` | Member enrollments |
 
 ---
 
@@ -238,7 +191,6 @@ Verify CRUD operations for:
 * Trainers
 * Membership Plans
 * Payments
-* Enrollments
 
 ---
 

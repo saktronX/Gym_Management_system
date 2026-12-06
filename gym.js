@@ -1,36 +1,24 @@
 
     // ─── CONFIG ────────────────────────────────────────────────────────────────
-    const API_BASE = "http://localhost:5001";
+    const API_BASE = location.port === "8080" && ["localhost", "127.0.0.1"].includes(location.hostname)
+      ? `${location.protocol}//${location.hostname}:5001`
+      : "";
     const MEMBERS_API = `${API_BASE}/members`;
     const TRAINERS_API = `${API_BASE}/trainers`;
     const PAYMENTS_API = `${API_BASE}/payments`;
     const PLANS_API = `${API_BASE}/plans`;
-    const ENROLLMENT_API = `${API_BASE}/enrollments`;
 
     const GYM_ID = 1; // Default Gym_ID for all records
 
-    const AUTH_USERNAME = "admin";
-    const AUTH_PASSWORD = "1234";
-    const AUTH_KEY = "isLoggedIn";
-
     // ─── LOCAL STATE ───────────────────────────────────────────────────────────
-    // Trainers, payments, enrollments stored locally as fallback
-    const TRAINERS_KEY = "gms_trainers";
+    // Trainers and payments stored locally as fallback
     const PAYMENTS_KEY = "gms_payments";
-    const ENROLLMENTS_KEY = "gms_enrollments";
-    const PLANS_KEY = "gms_plans";
-
     let trainers = [];
     let payments = [];
-    let enrollments = [];
     let plans = [];
-
-    // Fallback plans using snake_case matching membership_plan table
-    const FALLBACK_PLANS = [
-      { plan_id: 1, plan_name: "Basic", duration: 1, fee: 2000.00, description: "Standard gym access, 1 fitness assessment, locker room." },
-      { plan_id: 2, plan_name: "Premium", duration: 3, fee: 5000.00, description: "Unlimited access, group classes, 2 personal sessions." },
-      { plan_id: 3, plan_name: "Pro", duration: 6, fee: 9000.00, description: "All Premium features + nutrition guidance + weekly tracking." },
-    ];
+    let planCatalogLoaded = false;
+    let planRequestVersion = 0;
+    let planBeingEdited = null;
 
     const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const PHONE_REGEX = /^\d{10}$/;
@@ -40,6 +28,7 @@
     const appContainer = $("appContainer");
     const loginScreen = $("loginScreen");
     const loginForm = $("loginForm");
+    const loginSubmit = $("loginSubmit");
     const loginUsername = $("loginUsername");
     const loginPassword = $("loginPassword");
     const loginNotice = $("loginNotice");
@@ -48,28 +37,72 @@
     const trainerNotice = $("trainerNotice");
     const trainerList = $("trainerList");
     const trainerEmptyState = $("trainerEmptyState");
+    const trainerModal = $("trainerFormModal");
+    const trainerFormNotice = $("trainerFormNotice");
+    const trainerSubmitButton = $("submitTrainerFormBtn");
+    const trainerSearch = $("trainerSearch");
+    const trainerSpecialtyFilter = $("trainerSpecialtyFilter");
+    const refreshTrainersButton = $("refreshTrainersBtn");
+    let trainerBeingEdited = null;
+    let trainerRequestVersion = 0;
+    let trainerLoadFailed = false;
+    const deletingTrainerIds = new Set();
     const paymentForm = $("paymentForm");
     const paymentNotice = $("paymentNotice");
     const paymentHistory = $("paymentHistory");
     const paymentEmptyState = $("paymentEmptyState");
+    const paymentDrawer = $("paymentDrawer");
+    const paymentSearch = $("paymentSearch");
+    const paymentStatusFilter = $("paymentStatusFilter");
+    const paymentFrom = $("paymentFrom");
+    const paymentTo = $("paymentTo");
+    const deletePaymentButton = $("deleteDrawerPayment");
+    let paymentSort = { key: "date", direction: "descending" };
+    let selectedPaymentId = null;
+    let paymentsRequestVersion = 0;
     const totalTrainersCount = $("totalTrainersCount");
     const totalRevenueValue = $("totalRevenueValue");
     const totalMembersCount = $("totalMembersCount");
+    const revenueRange = $("revenueRange");
     const toastContainer = $("toastContainer");
     const plansGrid = $("plansGrid");
-    const enrollmentForm = $("enrollmentForm");
-    const enrollmentNotice = $("enrollmentNotice");
-    const enrollmentList = $("enrollmentList");
-    const enrollmentEmptyState = $("enrollmentEmptyState");
+    const refreshPlansButton = $("refreshPlansBtn");
+    const addPlanButton = $("addPlanBtn");
+    const planDialog = $("planFormDialog");
+    const planForm = $("planForm");
+    const planFormNotice = $("planFormNotice");
+    const savePlanButton = $("savePlanBtn");
     const tabButtons = document.querySelectorAll(".tab-btn");
     const tabContents = document.querySelectorAll("[data-tab-content]");
+    const sidebar = $("sidebar");
+    const sidebarToggle = $("toggleSidebar");
+    const sidebarBackdrop = $("sidebarBackdrop");
 
     // ─── CHART INSTANCES ───────────────────────────────────────────────────────
     let revenueChartInstance = null;
-    let enrollmentChartInstance = null;
 
     // ─── TABS ──────────────────────────────────────────────────────────────────
+    function setSidebarOpen(open, restoreFocus = true) {
+      sidebar.classList.toggle("open", open);
+      sidebarToggle.setAttribute("aria-expanded", String(open));
+      sidebarBackdrop.hidden = !open;
+      if (open) {
+        requestAnimationFrame(() => {
+          if (sidebar.classList.contains("open")) sidebar.querySelector(".tab-btn.active")?.focus({ preventScroll: true });
+        });
+      } else if (restoreFocus) {
+        sidebarToggle.focus();
+      }
+    }
+
+    sidebarToggle.addEventListener("click", () => setSidebarOpen(!sidebar.classList.contains("open")));
+    sidebarBackdrop.addEventListener("click", () => setSidebarOpen(false));
+    window.matchMedia("(max-width: 768px)").addEventListener("change", event => {
+      if (!event.matches && sidebar.classList.contains("open")) setSidebarOpen(false, false);
+    });
+
     function setActiveTab(targetTab) {
+      if (sidebar.classList.contains("open")) setSidebarOpen(false);
       tabButtons.forEach(btn => {
         const active = btn.dataset.tabTarget === targetTab;
         btn.classList.toggle("active", active);
@@ -90,16 +123,31 @@
     }
 
     tabButtons.forEach(btn => btn.addEventListener("click", () => setActiveTab(btn.dataset.tabTarget)));
+    $("qaExpiringMembers").addEventListener("click", () => {
+      setActiveTab("members");
+      window.MembersModule?.showExpiring();
+    });
 
     // ─── AUTH ──────────────────────────────────────────────────────────────────
-    let _isLoggedIn = false;
-    const isAuthenticated = () => {
-      try { return localStorage.getItem(AUTH_KEY) === "true"; } catch { return _isLoggedIn; }
-    };
-    const setAuthenticated = v => {
-      _isLoggedIn = !!v;
-      try { localStorage.setItem(AUTH_KEY, v ? "true" : "false"); } catch { /* blocked */ }
-    };
+    let signedIn = false;
+
+    async function apiFetch(url, options) {
+      const response = await fetch(url, { ...options, credentials: "include" });
+      if (response.status === 401 && signedIn) {
+        signedIn = false;
+        window.location.reload();
+      }
+      return response;
+    }
+
+    function startSession() {
+      signedIn = true;
+      showApp();
+      window.MembersModule?.load();
+      fetchTrainers();
+      fetchPayments();
+      fetchPlans();
+    }
 
     function showApp() {
       loginScreen.style.display = "none";
@@ -107,33 +155,52 @@
       setActiveTab("dashboard");
     }
     function showLogin() {
+      if (sidebar.classList.contains("open")) setSidebarOpen(false, false);
       appContainer.style.display = "none";
       loginScreen.style.display = "flex";
       loginUsername.focus();
     }
 
-    loginForm.addEventListener("submit", e => {
-      e.preventDefault();
+    loginForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (loginSubmit.disabled) return;
       clearNotice(loginNotice);
-      const uv = validateRequiredField(loginUsername, "Username");
-      const pv = validateRequiredField(loginPassword, "Password");
-      if (!uv || !pv) { showNotice(loginNotice, "Please enter username and password.", "error"); return; }
-      if (loginUsername.value.trim() === AUTH_USERNAME && loginPassword.value.trim() === AUTH_PASSWORD) {
-        setAuthenticated(true);
+      if (!loginUsername.value.trim() || !loginPassword.value) {
+        showNotice(loginNotice, "Please enter username and password.", "error");
+        return;
+      }
+      setButtonLoading(loginSubmit, true, "Signing in…");
+      try {
+        const response = await apiFetch(`${API_BASE}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: loginUsername.value.trim(), password: loginPassword.value }),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          throw new Error(result.message || "Could not sign in.");
+        }
         loginForm.reset();
-        showApp();
-        showToast("Login successful.");
-        if (window.MembersModule) MembersModule.load();
-        fetchTrainers();
-        fetchPayments();
-        fetchEnrollments();
-        fetchPlans();
-      } else {
-        showNotice(loginNotice, "Invalid username or password.", "error");
+        startSession();
+      } catch (error) {
+        showNotice(loginNotice, error instanceof TypeError ? "Could not reach the GymOS server." : error.message, "error");
+      } finally {
+        setButtonLoading(loginSubmit, false);
       }
     });
 
-    logoutBtn.addEventListener("click", () => { setAuthenticated(false); showLogin(); showToast("Logged out successfully."); });
+    logoutBtn.addEventListener("click", async () => {
+      logoutBtn.disabled = true;
+      try {
+        const response = await apiFetch(`${API_BASE}/auth/logout`, { method: "POST" });
+        if (!response.ok) throw new Error("Could not sign out.");
+        window.location.reload();
+      } catch {
+        showToast("Could not sign out. Try again.", "error");
+      } finally {
+        logoutBtn.disabled = false;
+      }
+    });
 
     // ─── TOAST ─────────────────────────────────────────────────────────────────
     function showToast(message, type = "success") {
@@ -189,9 +256,6 @@
       try { const r = localStorage.getItem(key); if (!r) return []; const p = JSON.parse(r); return Array.isArray(p) ? p : []; }
       catch { return []; }
     }
-    function saveArr(key, arr) {
-      try { localStorage.setItem(key, JSON.stringify(arr)); } catch { /* blocked in file:// */ }
-    }
 
     // ─── ESCAPE / HIGHLIGHT ────────────────────────────────────────────────────
     function escapeHtml(v) {
@@ -211,37 +275,109 @@
     }
 
     // ─── CHART FUNCTIONS ───────────────────────────────────────────────────────
-    function initCharts() {
-      if (typeof Chart === "undefined") return;
+    const revenueCurrency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" });
+    const revenueDayLabel = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+    const revenueMonthLabel = new Intl.DateTimeFormat("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+    const paymentDateLabel = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
-      const revenueCtx = document.getElementById("revenueChart");
-      if (revenueCtx) {
-        const monthMap = {};
-        payments.forEach(p => {
-          const raw = p.payment_date || p.created_at || null;
-          const key = raw
-            ? new Date(raw).toLocaleDateString("en-IN", { month: "short", year: "2-digit" })
-            : "Unknown";
-          monthMap[key] = (monthMap[key] || 0) + (parseFloat(p.amount) || 0);
-        });
+    function paymentStatus(payment) {
+      return String(payment.status || payment.Status || "").trim();
+    }
 
-        const labels = Object.keys(monthMap);
-        const data = Object.values(monthMap);
+    function isCompletedPayment(payment) {
+      return paymentStatus(payment).toLowerCase() === "completed";
+    }
 
-        if (revenueChartInstance) revenueChartInstance.destroy();
+    function paymentDay(payment) {
+      const day = String(payment.payment_date || payment.created_at || "").slice(0, 10);
+      const date = new Date(day + "T00:00:00Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day ? day : "";
+    }
+
+    function paymentId(payment) {
+      return String(payment.payment_id ?? payment.id ?? "");
+    }
+
+    function paymentBadgeClass(status) {
+      switch (status.toLowerCase()) {
+        case "completed": return "badge-completed";
+        case "pending": return "badge-pending";
+        default: return "badge-inactive";
+      }
+    }
+
+    function revenueSeries(range, now = new Date()) {
+      const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+      const end = today.toISOString().slice(0, 10);
+      const start = new Date(today);
+      const daily = range !== "all";
+      if (daily) start.setUTCDate(start.getUTCDate() - (Number(range) - 1));
+      const firstDay = start.toISOString().slice(0, 10);
+      const totalsByBucket = new Map();
+      let total = 0;
+
+      for (const payment of payments) {
+        if (!isCompletedPayment(payment)) continue;
+        const day = paymentDay(payment);
+        if (!day || (daily && (day < firstDay || day > end))) continue;
+        const amount = Number(payment.amount) || 0;
+        const key = daily ? day : day.slice(0, 7);
+        totalsByBucket.set(key, (totalsByBucket.get(key) || 0) + amount);
+        total += amount;
+      }
+
+      const labels = [];
+      const data = [];
+      if (totalsByBucket.size === 0) return { labels, data, total };
+      if (!daily) {
+        const months = [...totalsByBucket.keys()].sort();
+        start.setTime(new Date(months[0] + "-01T00:00:00Z").getTime());
+        today.setTime(new Date(months.at(-1) + "-01T00:00:00Z").getTime());
+      }
+      for (const date = new Date(start); date <= today;) {
+        const iso = date.toISOString();
+        labels.push((daily ? revenueDayLabel : revenueMonthLabel).format(date));
+        data.push(totalsByBucket.get(iso.slice(0, daily ? 10 : 7)) || 0);
+        if (daily) date.setUTCDate(date.getUTCDate() + 1);
+        else date.setUTCMonth(date.getUTCMonth() + 1);
+      }
+      return { labels, data, total };
+    }
+
+    function updateRevenueChart() {
+      const revenueCtx = $("revenueChart");
+      const plot = $("revenueChartPlot");
+      const empty = $("revenueChartEmpty");
+      const summary = $("revenueChartSummary");
+      const { labels, data, total } = revenueSeries(revenueRange.value);
+      const canDraw = typeof Chart !== "undefined" && data.length > 0;
+
+      summary.textContent = `${revenueCurrency.format(total)} from dated, completed payments`;
+      plot.hidden = !canDraw;
+      empty.hidden = canDraw;
+      if (!canDraw) {
+        empty.textContent = data.length === 0
+          ? "No dated, completed payments in this range."
+          : "The revenue chart could not load.";
+        return;
+      }
+      if (revenueChartInstance) {
+        revenueChartInstance.data.labels = labels;
+        revenueChartInstance.data.datasets[0].data = data;
+        revenueChartInstance.update();
+      } else {
         revenueChartInstance = new Chart(revenueCtx, {
           type: "line",
           data: {
-            labels: labels.length ? labels : ["No Data"],
+            labels,
             datasets: [{
               label: "Revenue (₹)",
-              data: data.length ? data : [0],
+              data,
               borderColor: "#2563EB",
               backgroundColor: "rgba(37,99,235,0.08)",
               borderWidth: 2.5,
               fill: true,
-              tension: 0.42,
-              pointRadius: 4,
+              pointRadius: 2,
               pointHoverRadius: 6,
               pointBackgroundColor: "#2563EB",
               pointBorderColor: "#fff",
@@ -255,20 +391,20 @@
               legend: { display: false },
               tooltip: {
                 callbacks: {
-                  label: ctx => " ₹" + ctx.parsed.y.toLocaleString("en-IN"),
+                  label: ctx => revenueCurrency.format(ctx.parsed.y),
                 },
               },
             },
             scales: {
               x: {
                 grid: { display: false },
-                ticks: { font: { size: 11 }, color: "#9CA3AF" },
+                ticks: { font: { size: 11 }, color: "#64748B", maxTicksLimit: 8 },
                 border: { display: false },
               },
               y: {
                 grid: { color: "#F3F4F6", drawBorder: false },
                 ticks: {
-                  font: { size: 11 }, color: "#9CA3AF",
+                  font: { size: 11 }, color: "#64748B",
                   callback: v => "₹" + Number(v).toLocaleString("en-IN"),
                 },
                 border: { display: false },
@@ -277,62 +413,17 @@
           },
         });
       }
-
-      const enrollCtx = document.getElementById("enrollmentChart");
-      if (enrollCtx) {
-        const counts = { Active: 0, Inactive: 0, Expired: 0 };
-        enrollments.forEach(e => {
-          const s = e.status || e.Status || "";
-          if (Object.prototype.hasOwnProperty.call(counts, s)) counts[s]++;
-          else counts.Inactive++;
-        });
-
-        const total = counts.Active + counts.Inactive + counts.Expired;
-
-        if (enrollmentChartInstance) enrollmentChartInstance.destroy();
-        enrollmentChartInstance = new Chart(enrollCtx, {
-          type: "doughnut",
-          data: {
-            labels: ["Active", "Inactive", "Expired"],
-            datasets: [{
-              data: total > 0
-                ? [counts.Active, counts.Inactive, counts.Expired]
-                : [1, 0, 0],
-              backgroundColor: total > 0
-                ? ["#22C55E", "#EF4444", "#F97316"]
-                : ["#E5E7EB", "#E5E7EB", "#E5E7EB"],
-              borderWidth: 0,
-              hoverOffset: 8,
-            }],
-          },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            cutout: "72%",
-            plugins: {
-              legend: {
-                position: "bottom",
-                labels: { font: { size: 11 }, boxWidth: 10, padding: 16, color: "#6B7280" },
-              },
-              tooltip: {
-                callbacks: {
-                  label: ctx => {
-                    if (total === 0) return " No data";
-                    return ` ${ctx.label}: ${ctx.parsed} (${Math.round(ctx.parsed / total * 100)}%)`;
-                  },
-                },
-              },
-            },
-          },
-        });
-      }
     }
+
+    revenueRange.addEventListener("change", updateRevenueChart);
 
     function updateRecentPayments() {
       const panel = document.getElementById("recentPaymentsList");
       if (!panel) return;
 
-      const recent = payments.slice().reverse().slice(0, 6);
+      const recent = payments.slice().sort((a, b) =>
+        paymentDay(b).localeCompare(paymentDay(a)) || Number(b.payment_id || b.id || 0) - Number(a.payment_id || a.id || 0)
+      ).slice(0, 6);
 
       if (recent.length === 0) {
         panel.innerHTML = '<div class="empty" style="padding:32px 16px">No payments yet — go to Payments to record one.</div>';
@@ -343,19 +434,18 @@
       panel.innerHTML = recent.map((p, i) => {
         const name = escapeHtml(p.memberName || `Member #${p.member_id}`);
         const initials = name.replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase() || "M";
-        const amount = parseFloat(p.amount || 0).toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2 });
-        const ps = p.status || p.Status || "";
-        const badgeClass = ps === "Completed" ? "badge-completed" : ps === "Pending" ? "badge-pending" : "badge-inactive";
+        const amount = revenueCurrency.format(Number(p.amount) || 0);
+        const ps = paymentStatus(p);
         const color = colors[i % colors.length];
         return `
-          <div class="recent-item">
-            <div class="avatar" style="background:${color}">${initials}</div>
-            <div class="recent-info">
-              <div class="recent-name">${name}</div>
-              <div class="recent-sub">${escapeHtml(p.payment_mode || "—")} &nbsp;·&nbsp; <span class="badge ${badgeClass}">${escapeHtml(ps || "—")}</span></div>
-            </div>
-            <div class="recent-amount">${amount}</div>
-          </div>`;
+          <button type="button" class="recent-item" data-payment-id="${escapeHtml(paymentId(p))}">
+            <span class="avatar" style="background:${color}" aria-hidden="true">${initials}</span>
+            <span class="recent-info">
+              <span class="recent-name">${name}</span>
+              <span class="recent-sub">${escapeHtml(p.payment_mode || "—")} &nbsp;·&nbsp; <span class="badge ${paymentBadgeClass(ps)}">${escapeHtml(ps || "—")}</span></span>
+            </span>
+            <span class="recent-amount">${amount}</span>
+          </button>`;
       }).join("");
     }
 
@@ -364,193 +454,471 @@
       const members = window.MembersModule ? MembersModule.getMembers() : [];
       totalMembersCount.textContent = String(members.length);
       totalTrainersCount.textContent = String(trainers.length);
-      const total = payments.reduce((s, p) => s + (parseFloat(p.amount) || 0), 0);
-      totalRevenueValue.textContent = total.toLocaleString("en-IN", {
-        style: "currency",
-        currency: "INR",
-        minimumFractionDigits: 2,
-      });
-      initCharts();
+      const total = payments.reduce((sum, payment) =>
+        sum + (isCompletedPayment(payment) ? Number(payment.amount) || 0 : 0), 0);
+      totalRevenueValue.textContent = revenueCurrency.format(total);
+      updateRevenueChart();
       updateRecentPayments();
 
-      const trainerBadge = document.getElementById("trainerCountBadge");
-      const paymentBadge = document.getElementById("paymentCountBadge");
-      const enrollmentBadge = document.getElementById("enrollmentCountBadge");
-
-      if (trainerBadge) trainerBadge.textContent = trainers.length + " trainer" + (trainers.length !== 1 ? "s" : "");
-      if (paymentBadge) paymentBadge.textContent = payments.length + " record" + (payments.length !== 1 ? "s" : "");
-      if (enrollmentBadge) enrollmentBadge.textContent = enrollments.length + " enrollment" + (enrollments.length !== 1 ? "s" : "");
     }
 
     // ─── MEMBERSHIP PLANS ──────────────────────────────────────────────────────
     async function fetchPlans() {
+      const version = ++planRequestVersion;
+      const notice = $("planCatalogNotice");
+      refreshPlansButton.disabled = true;
+      notice.hidden = false;
+      notice.textContent = "Loading membership plans…";
+      let rows;
       try {
-        const res = await fetch(PLANS_API);
+        const res = await apiFetch(PLANS_API);
         if (!res.ok) throw new Error("Backend plans unavailable");
         const json = await res.json();
-        const rows = json.data ?? (Array.isArray(json) ? json : []);
-        if (rows.length === 0) throw new Error("Empty plans");
-        plans = rows;
+        rows = json.data ?? json;
+        if (!Array.isArray(rows)) throw new Error("Expected a plan catalog");
       } catch {
-        plans = [...FALLBACK_PLANS];
+        if (version !== planRequestVersion) return;
+        notice.textContent = plans.length
+          ? "Could not refresh plans. Showing the last loaded catalog."
+          : "Could not load plans. Select Refresh to try again.";
+        return;
+      } finally {
+        if (version === planRequestVersion) refreshPlansButton.disabled = false;
       }
+
+      if (version === planRequestVersion) applyPlanCatalog(rows);
+    }
+
+    function applyPlanCatalog(rows) {
+      plans = rows;
+      planCatalogLoaded = true;
+      const notice = $("planCatalogNotice");
+      notice.hidden = plans.length > 0;
+      notice.textContent = plans.length ? "" : "No membership plans are configured.";
       renderPlans();
       populatePlanDropdowns();
-      if (window.MembersModule) MembersModule.setPlans(plans);
+      window.MembersModule?.setPlans(plans);
     }
 
     function renderPlans() {
-      const colors = ["basic-plan", "premium-plan", "pro-plan"];
-      plansGrid.innerHTML = plans.map((p, i) => `
-          <article class="plan-card ${colors[i % colors.length]}">
-            <h3>${escapeHtml(p.plan_name || p.Plan_Name)}</h3>
-            <p class="plan-price">₹${parseFloat(p.fee || p.Fee || 0).toFixed(2)}</p>
-            <p class="plan-duration">Duration: ${escapeHtml(String(p.duration || p.Duration || "—"))} month(s)</p>
-            <p style="font-size:0.88rem;color:#475569;margin-top:8px">${escapeHtml(p.description || p.Description || "")}</p>
-          </article>
-        `).join("");
+      $("dashActivePlans").textContent = planCatalogLoaded ? String(plans.length) : "—";
+      plansGrid.innerHTML = plans.map(plan => {
+        const id = catalogPlanId(plan);
+        const name = escapeHtml(plan.plan_name ?? plan.Plan_Name);
+        const fee = revenueCurrency.format(Number(plan.fee ?? plan.Fee) || 0);
+        const months = Number(plan.duration ?? plan.Duration);
+        const duration = months > 0 ? `${months} ${months === 1 ? "month" : "months"}` : "Duration not set";
+        const description = escapeHtml(plan.description ?? plan.Description);
+        return `<article class="plan-card">
+          <h3>${name}</h3>
+          <p class="plan-price">${fee}</p>
+          <p class="plan-duration">${duration}</p>
+          ${description ? `<p class="plan-description">${description}</p>` : ""}
+          <div class="plan-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-plan-id="${escapeHtml(id)}"
+              data-plan-action="members" aria-label="View members on ${name}">View members</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-plan-id="${escapeHtml(id)}"
+              data-plan-action="edit" aria-label="Edit ${name}">Edit</button>
+          </div>
+        </article>`;
+      }).join("");
     }
 
-    function populatePlanDropdowns() {
-      [$("enrollPlanId"), $("paymentPlanId")].forEach(sel => {
-        if (!sel) return;
-        const prev = sel.value;
-        sel.innerHTML = '<option value="">Select Plan</option>';
-        plans.forEach(p => {
-          const opt = document.createElement("option");
-          opt.value = p.plan_id || p.Plan_ID;
-          opt.textContent = `${p.plan_name || p.Plan_Name} (${p.duration || p.Duration}mo — ₹${parseFloat(p.fee || p.Fee || 0).toFixed(0)})`;
-          sel.appendChild(opt);
+    function catalogPlanId(plan) {
+      return String(plan.plan_id ?? plan.Plan_ID ?? "");
+    }
+
+    function openPlanForm(plan = null) {
+      if (planDialog.open) return;
+      planBeingEdited = plan;
+      planForm.reset();
+      clearNotice(planFormNotice);
+      $("planFormTitle").textContent = plan ? "Edit Plan" : "Add Plan";
+      $("planName").value = plan?.plan_name ?? plan?.Plan_Name ?? "";
+      const fee = plan?.fee ?? plan?.Fee;
+      $("planFee").value = fee ?? "";
+      $("planFee").min = fee != null && Number(fee) === 0 ? "0" : "0.01";
+      const duration = plan?.duration ?? plan?.Duration;
+      $("planDuration").value = duration ?? "";
+      $("planDuration").required = !plan || duration != null;
+      $("planDescription").value = plan?.description ?? plan?.Description ?? "";
+      planDialog.showModal();
+    }
+
+    async function savePlan(event) {
+      event.preventDefault();
+      if (savePlanButton.disabled) return;
+      clearNotice(planFormNotice);
+      const name = $("planName");
+      if (!name.value.trim()) {
+        showNotice(planFormNotice, "Enter a plan name.", "error");
+        name.focus();
+        return;
+      }
+      if (!planForm.reportValidity()) return;
+
+      const editing = planBeingEdited;
+      const id = editing ? catalogPlanId(editing) : "";
+      const duration = $("planDuration").value;
+      const payload = {
+        plan_name: name.value.trim(),
+        fee: Number($("planFee").value),
+        duration: duration === "" ? null : Number(duration),
+        description: $("planDescription").value.trim() || null,
+        branch_id: editing ? editing.branch_id ?? null : 1,
+      };
+      setButtonLoading(savePlanButton, true, "Saving…");
+      let result;
+      try {
+        const res = await apiFetch(id ? `${PLANS_API}/${encodeURIComponent(id)}` : PLANS_API, {
+          method: id ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
         });
-        if (prev) sel.value = prev;
+        result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.message || "Could not save the plan.");
+      } catch (err) {
+        showNotice(planFormNotice, err.message || "Could not save the plan.", "error");
+        return;
+      } finally {
+        setButtonLoading(savePlanButton, false);
+      }
+
+      planDialog.close();
+      if (id) {
+        applyPlanCatalog(plans.map(row => catalogPlanId(row) === id ? { ...row, ...payload } : row));
+        payments = payments.map(payment => String(payment.plan_id) === id ? { ...payment, planName: payload.plan_name } : payment);
+        renderPayments();
+        addPlanButton.focus();
+      } else if (result.id != null) {
+        applyPlanCatalog([...plans, { ...payload, plan_id: result.id }]);
+      }
+      showToast(id ? "Plan updated." : "Plan added.");
+      await fetchPlans();
+    }
+
+    refreshPlansButton.addEventListener("click", fetchPlans);
+    addPlanButton.addEventListener("click", () => openPlanForm());
+    planForm.addEventListener("submit", savePlan);
+    [$("closePlanDialog"), $("cancelPlanForm")].forEach(button => button.addEventListener("click", () => {
+      if (!savePlanButton.disabled) planDialog.close();
+    }));
+    planDialog.addEventListener("cancel", event => {
+      if (savePlanButton.disabled) event.preventDefault();
+    });
+    plansGrid.addEventListener("click", event => {
+      const button = event.target.closest("[data-plan-id]");
+      if (!button) return;
+      if (button.dataset.planAction === "edit") {
+        const plan = plans.find(row => catalogPlanId(row) === button.dataset.planId);
+        if (plan) openPlanForm(plan);
+        return;
+      }
+      if (!window.MembersModule) return;
+      setActiveTab("members");
+      window.MembersModule.showPlan(button.dataset.planId);
+    });
+
+    function populatePlanDropdowns() {
+      const sel = $("paymentPlanId");
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">${plans.length || !planCatalogLoaded ? "Select Plan" : "No plans available"}</option>`;
+      plans.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.plan_id || p.Plan_ID;
+        opt.textContent = `${p.plan_name || p.Plan_Name} (${p.duration || p.Duration}mo — ₹${parseFloat(p.fee || p.Fee || 0).toFixed(0)})`;
+        sel.appendChild(opt);
       });
+      if (prev) sel.value = prev;
     }
 
     // ─── MEMBER DROPDOWN POPULATE ──────────────────────────────────────────────
     function populateMemberDropdowns() {
       const allMembers = window.MembersModule ? MembersModule.getMembers() : [];
-      // Both payment and enrollment have member selectors (after DB migration)
-      [$("paymentMemberId"), $("enrollMemberId")].forEach(sel => {
-        if (!sel) return;
-        const prev = sel.value;
-        sel.innerHTML = '<option value="">Select Member</option>';
-        allMembers.forEach(m => {
-          const opt = document.createElement("option");
-          opt.value = m.id || m.member_id;
-          opt.textContent = `${m.name} (ID: ${m.id || m.member_id})`;
-          sel.appendChild(opt);
-        });
-        if (prev) sel.value = prev;
+      const sel = $("paymentMemberId");
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = '<option value="">Select Member</option>';
+      allMembers.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.id || m.member_id;
+        opt.textContent = `${m.name} (ID: ${m.id || m.member_id})`;
+        sel.appendChild(opt);
       });
+      if (prev) sel.value = prev;
     }
 
     // ─── TRAINERS ──────────────────────────────────────────────────────────────
     async function fetchTrainers() {
+      const version = ++trainerRequestVersion;
+      refreshTrainersButton.disabled = true;
+      trainerLoadFailed = false;
+      clearNotice(trainerNotice);
+      if (trainers.length === 0) {
+        trainerEmptyState.hidden = true;
+        $("trainerCountBadge").textContent = "Loading…";
+      }
       try {
-        const res = await fetch(TRAINERS_API);
+        const res = await apiFetch(TRAINERS_API);
         if (!res.ok) throw new Error("Backend unavailable");
         const json = await res.json();
+        if (version !== trainerRequestVersion) return;
         const rows = json.data ?? (Array.isArray(json) ? json : []);
-        trainers = rows.map(t => ({ ...t, id: t.trainer_id || t.id, trainer_id: t.trainer_id || t.id }));
-        renderTrainers();
-        updateDashboardStats();
-      } catch { /* keep existing */ }
+        trainers = rows;
+      } catch {
+        if (version !== trainerRequestVersion) return;
+        trainerLoadFailed = true;
+        showNotice(trainerNotice, "Could not load trainers. Try refreshing.", "error");
+      } finally {
+        if (version === trainerRequestVersion) {
+          refreshTrainersButton.disabled = false;
+          populateTrainerSpecialties();
+          renderTrainers();
+          updateDashboardStats();
+        }
+      }
     }
 
     async function fetchPayments() {
+      const version = ++paymentsRequestVersion;
+      const loader = $("paymentsLoader");
+      const refreshButton = $("fetchPaymentsBtn");
+      const error = $("paymentsFetchError");
+      refreshButton.disabled = true;
+      loader.style.display = "flex";
+      error.hidden = true;
+      if (payments.length === 0) {
+        paymentEmptyState.hidden = true;
+        $("paymentCountBadge").textContent = "Loading…";
+      }
       try {
-        const res = await fetch(PAYMENTS_API);
+        const res = await apiFetch(PAYMENTS_API);
         if (!res.ok) throw new Error("Backend unavailable");
         const json = await res.json();
+        if (version !== paymentsRequestVersion) return;
         const rows = json.data ?? (Array.isArray(json) ? json : []);
         payments = rows.map(p => ({
           ...p,
           id: p.payment_id || p.id,
           payment_id: p.payment_id || p.id,
           memberName: p.memberName || `Member #${p.member_id}`,
-          planName: p.planName || `Plan #${p.plan_id}`,
+          planName: p.planName || (p.plan_id ? `Plan #${p.plan_id}` : "—"),
         }));
-        renderPayments();
-        updateDashboardStats();
-      } catch { /* keep existing */ }
+      } catch {
+        if (version !== paymentsRequestVersion) return;
+        error.textContent = "Could not load payments. Try refreshing.";
+        error.hidden = false;
+      } finally {
+        if (version === paymentsRequestVersion) {
+          refreshButton.disabled = false;
+          loader.style.display = "none";
+          renderPayments();
+          updateDashboardStats();
+        }
+      }
     }
-    trainerForm.addEventListener("submit", async e => {
-      e.preventDefault();
-      clearNotice(trainerNotice);
+    function trainerId(trainer) {
+      return String(trainer.trainer_id ?? trainer.id ?? "");
+    }
+
+    function trainerSpecialty(trainer) {
+      return String(trainer.specialization || "").trim();
+    }
+
+    function populateTrainerSpecialties() {
+      const selected = trainerSpecialtyFilter.value;
+      const specialties = new Map();
+      trainers.forEach(trainer => {
+        const label = trainerSpecialty(trainer);
+        if (label) specialties.set(label.toLowerCase(), label);
+      });
+      const options = Array.from(specialties, ([value, label]) => new Option(label, value));
+      options.sort((a, b) => a.text.localeCompare(b.text));
+      trainerSpecialtyFilter.replaceChildren(new Option("All specializations", ""), ...options);
+      trainerSpecialtyFilter.value = specialties.has(selected) ? selected : "";
+    }
+
+    function renderTrainers() {
+      const term = trainerSearch.value.trim().toLowerCase();
+      const specialty = trainerSpecialtyFilter.value;
+      const rows = trainers.filter(trainer =>
+        (!term || [trainer.name, trainer.email, trainer.phone].some(value => String(value || "").toLowerCase().includes(term)))
+        && (!specialty || trainerSpecialty(trainer).toLowerCase() === specialty)
+      );
+
+      const noData = !trainers.length && (trainerLoadFailed || refreshTrainersButton.disabled);
+      $("trainerCountBadge").textContent = noData ? (trainerLoadFailed ? "" : "Loading…")
+        : `${rows.length} of ${trainers.length} trainers`;
+      trainerEmptyState.hidden = rows.length > 0 || noData;
+      trainerEmptyState.textContent = trainers.length
+        ? "No trainers match these filters."
+        : "No trainers yet. Select Add Trainer to get started.";
+      trainerList.innerHTML = rows.map(trainer => {
+        const id = trainerId(trainer);
+        const name = String(trainer.name || "Trainer");
+        const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0] || "").join("").toUpperCase();
+        const experience = trainer.experience == null ? "—"
+          : `${escapeHtml(String(trainer.experience))} ${Number(trainer.experience) === 1 ? "year" : "years"}`;
+        const busy = deletingTrainerIds.has(id);
+        return `<article class="trainer-card" data-trainer-id="${escapeHtml(id)}">
+          <div class="trainer-card-header">
+            <span class="avatar trainer-card-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
+            <div>
+              <h3>${escapeHtml(name)}</h3>
+              <p class="trainer-card-specialty">${escapeHtml(trainerSpecialty(trainer) || "No specialization")}</p>
+            </div>
+          </div>
+          <dl class="trainer-card-details">
+            <div><dt>Phone</dt><dd>${escapeHtml(trainer.phone || "—")}</dd></div>
+            <div><dt>Email</dt><dd>${escapeHtml(trainer.email || "—")}</dd></div>
+            <div><dt>Experience</dt><dd>${experience}</dd></div>
+          </dl>
+          <div class="trainer-card-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-trainer-action="edit" aria-label="Edit ${escapeHtml(name)}" ${id && !busy ? "" : "disabled"}>Edit</button>
+            <button type="button" class="btn btn-danger-soft" data-trainer-action="delete" aria-label="Delete ${escapeHtml(name)}" ${id && !busy ? "" : "disabled"}>${busy ? "Deleting…" : "Delete"}</button>
+          </div>
+        </article>`;
+      }).join("");
+    }
+
+    function openTrainerForm(trainer = null) {
+      if (trainerModal.open) return;
+      trainerBeingEdited = trainer;
+      trainerForm.reset();
       clearFormErrors(trainerForm);
-      const fd = new FormData(trainerForm);
+      clearNotice(trainerFormNotice);
+      $("trainerFormTitle").textContent = trainer ? "Edit Trainer" : "Add New Trainer";
+      if (trainer) {
+        $("trainerName").value = trainer.name ?? "";
+        $("specialization").value = trainer.specialization ?? "";
+        $("trainerPhone").value = trainer.phone ?? "";
+        $("trainerEmail").value = trainer.email ?? "";
+        $("trainerExperience").value = trainer.experience ?? "";
+      }
+      trainerModal.showModal();
+    }
+
+    async function saveTrainer(event) {
+      event.preventDefault();
+      if (trainerSubmitButton.disabled) return;
+      clearNotice(trainerFormNotice);
+      clearFormErrors(trainerForm);
+
+      const name = $("trainerName");
+      const phone = $("trainerPhone");
+      const email = $("trainerEmail");
+      const experienceField = $("trainerExperience");
+      const experience = Number(experienceField.value || 0);
+      const validFields = [
+        validateRequiredField(name, "Name"),
+        validatePhoneField(phone),
+        validateEmailField(email, true),
+      ];
+      if (!experienceField.validity.valid || !Number.isInteger(experience) || experience < 0 || experience > 50) {
+        setFieldError(experienceField, "Enter a whole number from 0 to 50.");
+        validFields.push(false);
+      }
+      if (validFields.includes(false)) {
+        showNotice(trainerFormNotice, "Please fix the highlighted fields.", "error");
+        return;
+      }
+
+      const editing = trainerBeingEdited;
+      const id = editing ? trainerId(editing) : "";
       const payload = {
-        name: fd.get("trainerName")?.toString().trim(),
-        specialization: fd.get("specialization")?.toString().trim() || null,
-        phone: fd.get("trainerPhone")?.toString().trim(),
-        email: fd.get("trainerEmail")?.toString().trim(),
-        experience: parseInt(fd.get("trainerExperience")?.toString().trim() || "0", 10),
-        gym_id: GYM_ID,
+        name: name.value.trim(),
+        specialization: $("specialization").value.trim() || null,
+        phone: phone.value.trim(),
+        email: email.value.trim(),
+        experience,
+        gym_id: editing ? editing.gym_id ?? null : GYM_ID,
       };
-      let valid = true;
-      if (!validateRequiredField($("trainerName"), "Name")) valid = false;
-      if (!validatePhoneField($("trainerPhone"))) valid = false;
-      if (!validateEmailField($("trainerEmail"), true)) valid = false;
-      if (!valid) { showNotice(trainerNotice, "Please fix the highlighted fields.", "error"); return; }
-      const submitBtn = trainerForm.querySelector('button[type="submit"]');
-      setButtonLoading(submitBtn, true, "Adding...");
+      setButtonLoading(trainerSubmitButton, true, "Saving…");
+      let result;
       try {
-        const res = await fetch(TRAINERS_API, {
-          method: "POST",
+        const res = await apiFetch(id ? `${TRAINERS_API}/${encodeURIComponent(id)}` : TRAINERS_API, {
+          method: id ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.message || "Failed to save trainer.");
-        showNotice(trainerNotice, "Trainer added successfully.", "success");
-        trainerForm.reset();
-        await fetchTrainers();
-        showToast("Trainer saved to database.");
+        result = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(result.message || "Could not save the trainer.");
       } catch (err) {
-        showNotice(trainerNotice, `Error: ${err.message}`, "error");
-        showToast(`Could not add trainer: ${err.message}`, "error");
+        showNotice(trainerFormNotice, err.message, "error");
+        return;
       } finally {
-        setButtonLoading(submitBtn, false, "Adding...");
+        setButtonLoading(trainerSubmitButton, false);
       }
-    });
 
-    function renderTrainers() {
-      trainerList.innerHTML = "";
+      if (editing) trainers = trainers.map(row => trainerId(row) === id ? {...row, ...payload} : row);
+      else if (result.id != null) trainers = [{ trainer_id: result.id, ...payload }, ...trainers];
+      trainerModal.close();
+      populateTrainerSpecialties();
+      renderTrainers();
       updateDashboardStats();
-      if (trainers.length === 0) { trainerEmptyState.style.display = "block"; return; }
-      trainerEmptyState.style.display = "none";
-      trainers.forEach((t, i) => {
-        const card = document.createElement("article");
-        card.className = "trainer-card";
-        card.innerHTML = `
-            <div class="item-head">
-              <h3>${escapeHtml(t.name)}</h3>
-              <button type="button" class="icon-delete" data-trainer-delete="${i}">Delete</button>
-            </div>
-            <p><strong>Specialization:</strong> ${escapeHtml(t.specialization || "—")}</p>
-            <p><strong>Phone:</strong> ${escapeHtml(String(t.phone || "—"))}</p>
-            <p><strong>Email:</strong> ${escapeHtml(t.email || "—")}</p>
-            <p><strong>Experience:</strong> ${escapeHtml(String(t.experience ?? "—"))} yr(s)</p>`;
-        trainerList.appendChild(card);
+      if (editing) trainerSearch.focus();
+      showToast(editing ? "Trainer updated." : "Trainer added.");
+      await fetchTrainers();
+    }
+
+    async function deleteTrainer(trainer) {
+      const id = trainerId(trainer);
+      if (!id || deletingTrainerIds.has(id) || !confirm(`Delete ${trainer.name || "this trainer"}?`)) return;
+      deletingTrainerIds.add(id);
+      renderTrainers();
+      try {
+        const res = await apiFetch(`${TRAINERS_API}/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error("Could not delete the trainer.");
+      } catch {
+        showToast("Could not delete the trainer. Try again.", "error");
+        deletingTrainerIds.delete(id);
+        renderTrainers();
+        return;
+      }
+      deletingTrainerIds.delete(id);
+      trainers = trainers.filter(row => trainerId(row) !== id);
+      populateTrainerSpecialties();
+      renderTrainers();
+      updateDashboardStats();
+      trainerSearch.focus();
+      showToast("Trainer deleted.");
+      await fetchTrainers();
+    }
+
+    function initTrainerDirectory() {
+      trainerSearch.addEventListener("input", renderTrainers);
+      trainerSpecialtyFilter.addEventListener("change", renderTrainers);
+      $("clearTrainerFilters").addEventListener("click", () => {
+        trainerSearch.value = "";
+        trainerSpecialtyFilter.value = "";
+        renderTrainers();
       });
-      document.querySelectorAll("[data-trainer-delete]").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const i = parseInt(btn.dataset.trainerDelete);
-          if (!confirm("Delete this trainer?")) return;
-          const t = trainers[i];
-          const tid = t.trainer_id || t.id;
-          if (tid) {
-            try {
-              const res = await fetch(`${TRAINERS_API}/${tid}`, { method: "DELETE" });
-              if (!res.ok) { showToast("Failed to delete trainer from database.", "error"); return; }
-            } catch { showToast("Backend unavailable — could not delete.", "error"); return; }
-          }
-          trainers.splice(i, 1);
-          saveArr(TRAINERS_KEY, trainers);
-          renderTrainers();
-          showToast("Trainer deleted.");
-        });
+      refreshTrainersButton.addEventListener("click", fetchTrainers);
+      trainerList.addEventListener("click", event => {
+        const button = event.target.closest("[data-trainer-action]");
+        if (!button) return;
+        const id = button.closest("[data-trainer-id]").dataset.trainerId;
+        const trainer = trainers.find(row => trainerId(row) === id);
+        if (!trainer) return;
+        if (button.dataset.trainerAction === "edit") openTrainerForm(trainer);
+        else return deleteTrainer(trainer);
       });
+
+      const addTrainerButton = $("openTrainerFormBtn");
+      addTrainerButton.addEventListener("click", () => openTrainerForm());
+      $("qaAddTrainer").addEventListener("click", () => {
+        setActiveTab("trainers");
+        addTrainerButton.focus();
+        openTrainerForm();
+      });
+      const close = () => { if (!trainerSubmitButton.disabled) trainerModal.close(); };
+      $("closeTrainerFormBtn").addEventListener("click", close);
+      $("cancelTrainerFormBtn").addEventListener("click", close);
+      trainerModal.addEventListener("cancel", event => {
+        if (trainerSubmitButton.disabled) event.preventDefault();
+      });
+      trainerForm.addEventListener("submit", saveTrainer);
     }
 
     // ─── PAYMENTS ──────────────────────────────────────────────────────────────
@@ -599,7 +967,7 @@
       setButtonLoading(submitBtn, true, "Adding...");
 
       try {
-        const res = await fetch(PAYMENTS_API, {
+        const res = await apiFetch(PAYMENTS_API, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
@@ -609,7 +977,6 @@
         paymentForm.reset();
         await fetchPayments();
         showToast("Payment added successfully.");
-        updateDashboardStats();
       } catch (err) {
         showNotice(paymentNotice, `Backend unavailable — ${err.message}`, "error");
         showToast(`Backend unavailable — ${err.message}`, "error");
@@ -618,185 +985,164 @@
       }
     });
 
+    const paymentSortValues = {
+      member: payment => payment.memberName || "",
+      plan: payment => payment.planName || "",
+      amount: payment => Number(payment.amount) || 0,
+      date: paymentDay,
+      method: payment => payment.payment_mode || "",
+      status: paymentStatus,
+    };
+
+    function comparePayments(a, b) {
+      const value = paymentSortValues[paymentSort.key];
+      const left = value(a);
+      const right = value(b);
+      if (paymentSort.key === "date" && Boolean(left) !== Boolean(right)) return left ? -1 : 1;
+      const order = typeof left === "number" ? left - right : left.localeCompare(right, "en-IN", { sensitivity: "base" });
+      return order * (paymentSort.direction === "ascending" ? 1 : -1)
+        || Number(paymentId(b)) - Number(paymentId(a));
+    }
+
     function renderPayments() {
-      paymentHistory.innerHTML = "";
-      updateDashboardStats();
-      if (payments.length === 0) { paymentEmptyState.style.display = "block"; return; }
-      paymentEmptyState.style.display = "none";
-      payments.forEach((p, i) => {
-        const ps = p.status || p.Status || "";
-        const statusClass = ps === "Completed" ? "badge-completed" : ps === "Pending" ? "badge-pending" : "badge-inactive";
-        const item = document.createElement("li");
-        item.className = "payment-item";
-        item.innerHTML = `
-            <div class="item-head">
-              <strong>${escapeHtml(p.memberName || `Member #${p.member_id}`)}</strong>
-              <button type="button" class="icon-delete" data-payment-delete="${i}">Delete</button>
-            </div>
-            <span>₹${parseFloat(p.amount || 0).toFixed(2)} via ${escapeHtml(p.payment_mode || "—")}</span>
-            &nbsp;·&nbsp;<span class="badge ${statusClass}">${escapeHtml(ps || "—")}</span>
-            ${p.planName ? `<br><small style="color:#475569">Plan: ${escapeHtml(p.planName)}</small>` : ""}
-            <br><small style="color:#94a3b8">Date: ${escapeHtml(p.payment_date || "—")}</small>`;
-        paymentHistory.appendChild(item);
-      });
-      document.querySelectorAll("[data-payment-delete]").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const i = parseInt(btn.dataset.paymentDelete);
-          if (!confirm("Delete this payment?")) return;
-          const p = payments[i];
-          const pid = p.payment_id || p.id;
-          if (!pid) { showToast("Cannot delete — no ID.", "error"); return; }
-          try {
-            const res = await fetch(`${PAYMENTS_API}/${pid}`, { method: "DELETE" });
-            if (!res.ok) { showToast("Failed to delete payment.", "error"); return; }
-          } catch { showToast("Backend unavailable — could not delete.", "error"); return; }
-          await fetchPayments();
-          showToast("Payment deleted.");
-        });
-      });
+      const search = paymentSearch.value.trim().toLowerCase();
+      const status = paymentStatusFilter.value;
+      const from = paymentFrom.value;
+      const to = paymentTo.value;
+      const invalidRange = from && to && from > to;
+      const rows = invalidRange ? [] : payments.filter(payment => {
+        const day = paymentDay(payment);
+        return (!search || String(payment.memberName || "").toLowerCase().includes(search))
+          && (!status || paymentStatus(payment).toLowerCase() === status)
+          && (!from || day >= from)
+          && (!to || (day && day <= to));
+      }).sort(comparePayments);
+
+      const error = !$("paymentsFetchError").hidden;
+      const loading = $("fetchPaymentsBtn").disabled;
+      $("paymentTableScroll").hidden = rows.length === 0;
+      $("paymentCountBadge").textContent = loading && !payments.length ? "Loading…" :
+        (error && !payments.length ? "" : `${rows.length} of ${payments.length} payments`);
+      paymentEmptyState.hidden = rows.length > 0 || (!payments.length && (error || loading));
+      paymentEmptyState.textContent = invalidRange ? "The end date must be on or after the start date."
+        : payments.length ? "No payments match these filters."
+        : "No payments yet. Select Record Payment to log a transaction.";
+
+      paymentHistory.innerHTML = rows.map(payment => {
+        const day = paymentDay(payment);
+        const statusLabel = paymentStatus(payment);
+        const amount = revenueCurrency.format(Number(payment.amount) || 0);
+        return `<tr data-payment-id="${escapeHtml(paymentId(payment))}">
+          <td><button type="button" class="payment-open" aria-haspopup="dialog">${escapeHtml(payment.memberName || "—")}</button></td>
+          <td>${escapeHtml(payment.planName || "—")}</td>
+          <td class="payment-amount">${amount}</td>
+          <td>${day ? `<time datetime="${day}">${paymentDateLabel.format(new Date(day))}</time>` : "—"}</td>
+          <td>${escapeHtml(payment.payment_mode || "—")}</td>
+          <td><span class="badge ${paymentBadgeClass(statusLabel)}">${escapeHtml(statusLabel || "—")}</span></td>
+        </tr>`;
+      }).join("");
     }
 
-    // ─── ENROLLMENT ────────────────────────────────────────────────────────────
-    async function fetchEnrollments() {
+    function clearPaymentFilters() {
+      [paymentSearch, paymentStatusFilter, paymentFrom, paymentTo].forEach(input => { input.value = ""; });
+      renderPayments();
+    }
+
+    function openPaymentDetails(id) {
+      const payment = payments.find(row => paymentId(row) === id);
+      if (!id || !payment || paymentDrawer.open) return;
+
+      selectedPaymentId = id;
+      const day = paymentDay(payment);
+      const status = paymentStatus(payment);
+      $("paymentDrawerReference").textContent = `Transaction #${id}`;
+      $("paymentDrawerAmount").textContent = revenueCurrency.format(Number(payment.amount) || 0);
+      $("paymentDrawerStatus").textContent = status || "Unknown";
+      $("paymentDrawerStatus").className = `badge ${paymentBadgeClass(status)}`;
+      $("paymentDrawerMember").textContent = payment.memberName || "—";
+      $("paymentDrawerPlan").textContent = payment.planName || "—";
+      $("paymentDrawerDate").textContent = day ? paymentDateLabel.format(new Date(day)) : "—";
+      $("paymentDrawerMethod").textContent = payment.payment_mode || "—";
+      $("paymentDrawerError").hidden = true;
+      paymentDrawer.showModal();
+    }
+
+    async function deleteSelectedPayment() {
+      const id = selectedPaymentId;
+      if (!id || deletePaymentButton.disabled || !confirm("Delete this payment?")) return;
+
+      const error = $("paymentDrawerError");
+      error.hidden = true;
+      deletePaymentButton.disabled = true;
+      $("closePaymentDrawer").disabled = true;
       try {
-        const res = await fetch(ENROLLMENT_API);
-        if (!res.ok) throw new Error("Backend unavailable");
-        const json = await res.json();
-        const rows = json.data ?? (Array.isArray(json) ? json : []);
-        enrollments = rows.map(en => ({
-          ...en,
-          id: en.enrollment_id || en.id,
-          enrollment_id: en.enrollment_id || en.id,
-          memberName: en.memberName || (en.member_id ? `Member #${en.member_id}` : "—"),
-          planName: en.planName || `Plan #${en.plan_id}`,
-        }));
-        renderEnrollments();
-      } catch { /* keep existing */ }
-    }
-
-    enrollmentForm.addEventListener("submit", async e => {
-      e.preventDefault();
-      clearNotice(enrollmentNotice);
-      clearFormErrors(enrollmentForm);
-      const fd = new FormData(enrollmentForm);
-
-      // After migration: enrollment(enrollment_id, member_id, plan_id, start_date, end_date, status)
-      const memberId = fd.get("enrollMemberId")?.toString().trim();
-      const planId = fd.get("enrollPlanId")?.toString().trim();
-      const startDate = fd.get("enrollStartDate")?.toString().trim();
-      const endDate = fd.get("enrollEndDate")?.toString().trim();
-      const status = fd.get("enrollStatus")?.toString().trim();
-
-      let valid = true;
-      if (!validateRequiredField($("enrollMemberId"), "Member")) valid = false;
-      if (!validateRequiredField($("enrollPlanId"), "Plan")) valid = false;
-      if (!validateRequiredField($("enrollStartDate"), "Start Date")) valid = false;
-      if (!validateRequiredField($("enrollEndDate"), "End Date")) valid = false;
-      if (!validateRequiredField($("enrollStatus"), "Status")) valid = false;
-      if (!valid) { showNotice(enrollmentNotice, "Please fix the highlighted fields.", "error"); return; }
-
-      if (new Date(endDate) <= new Date(startDate)) {
-        setFieldError($("enrollEndDate"), "End date must be after start date.");
-        showNotice(enrollmentNotice, "End date must be after start date.", "error");
+        const response = await apiFetch(`${PAYMENTS_API}/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (!response.ok) throw new Error("Could not delete this payment. Try again.");
+      } catch {
+        error.textContent = "Could not delete this payment. Try again.";
+        error.hidden = false;
         return;
-      }
-
-      const payload = {
-        member_id: parseInt(memberId, 10),
-        plan_id: parseInt(planId, 10),
-        start_date: startDate,
-        end_date: endDate,
-        status: status,
-      };
-
-      const submitBtn = enrollmentForm.querySelector('button[type="submit"]');
-      setButtonLoading(submitBtn, true, "Enrolling...");
-
-      try {
-        const res = await fetch(ENROLLMENT_API, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.message || "Failed to save enrollment."); }
-        showNotice(enrollmentNotice, "Member enrolled successfully.", "success");
-        enrollmentForm.reset();
-        await fetchEnrollments();
-        showToast("Member enrolled successfully.");
-      } catch (err) {
-        showNotice(enrollmentNotice, `Backend unavailable — ${err.message}`, "error");
-        showToast(`Backend unavailable — ${err.message}`, "error");
       } finally {
-        setButtonLoading(submitBtn, false, "Enrolling...");
+        deletePaymentButton.disabled = false;
+        $("closePaymentDrawer").disabled = false;
       }
-    });
+      payments = payments.filter(payment => paymentId(payment) !== id);
+      paymentDrawer.close();
+      renderPayments();
+      updateDashboardStats();
+      paymentSearch.focus();
+      showToast("Payment deleted.");
+      await fetchPayments();
+    }
 
-    function renderEnrollments() {
-      enrollmentList.innerHTML = "";
-      if (enrollments.length === 0) { enrollmentEmptyState.style.display = "block"; return; }
-      enrollmentEmptyState.style.display = "none";
-      enrollments.forEach((en, i) => {
-        const s = en.status || en.Status || "";
-        const statusClass = s === "Active" ? "badge-active" : s === "Expired" ? "badge-inactive" : "badge-pending";
-        const card = document.createElement("article");
-        card.className = "enrollment-card";
-        card.innerHTML = `
-            <div class="item-head">
-              <h3>${escapeHtml(en.planName || `Plan #${en.plan_id || en.Plan_ID}`)}</h3>
-              <button type="button" class="icon-delete" data-enroll-delete="${i}">Delete</button>
-            </div>
-            <p><strong>Period:</strong> ${escapeHtml(en.start_date || en.Start_Date)} → ${escapeHtml(en.end_date || en.End_Date)}</p>
-            <p><strong>Status:</strong> <span class="badge ${statusClass}">${escapeHtml(s)}</span></p>`;
-        enrollmentList.appendChild(card);
+    function registerPaymentHistory() {
+      paymentSearch.addEventListener("input", renderPayments);
+      [paymentStatusFilter, paymentFrom, paymentTo].forEach(input => input.addEventListener("change", renderPayments));
+      $("clearPaymentFilters").addEventListener("click", clearPaymentFilters);
+      $("fetchPaymentsBtn").addEventListener("click", fetchPayments);
+      $("paymentSortHeaders").addEventListener("click", event => {
+        const button = event.target.closest("[data-payment-sort]");
+        if (!button) return;
+        const key = button.dataset.paymentSort;
+        const direction = key === paymentSort.key && paymentSort.direction === "ascending" ? "descending" : "ascending";
+        paymentSort = { key, direction };
+        $("paymentSortHeaders").querySelector("[aria-sort]")?.removeAttribute("aria-sort");
+        button.closest("th").setAttribute("aria-sort", direction);
+        renderPayments();
       });
-      document.querySelectorAll("[data-enroll-delete]").forEach(btn => {
-        btn.addEventListener("click", async () => {
-          const i = parseInt(btn.dataset.enrollDelete);
-          if (!confirm("Delete this enrollment?")) return;
-          const en = enrollments[i];
-          const eid = en.enrollment_id || en.id;
-          if (!eid) { showToast("Cannot delete — no ID.", "error"); return; }
-          try {
-            const res = await fetch(`${ENROLLMENT_API}/${eid}`, { method: "DELETE" });
-            if (!res.ok) { showToast("Failed to delete enrollment.", "error"); return; }
-          } catch { showToast("Backend unavailable — could not delete.", "error"); return; }
-          await fetchEnrollments();
-          showToast("Enrollment deleted.");
-        });
+      paymentHistory.addEventListener("click", event => {
+        const row = event.target.closest("tr[data-payment-id]");
+        if (!row) return;
+        row.querySelector("button").focus();
+        openPaymentDetails(row.dataset.paymentId);
       });
+
+      const showPaymentHistory = () => {
+        setActiveTab("payments");
+        clearPaymentFilters();
+        paymentSearch.focus();
+      };
+      $("viewAllPaymentsBtn").addEventListener("click", showPaymentHistory);
+      $("recentPaymentsList").addEventListener("click", event => {
+        const button = event.target.closest("[data-payment-id]");
+        if (!button) return;
+        showPaymentHistory();
+        openPaymentDetails(button.dataset.paymentId);
+      });
+      $("closePaymentDrawer").addEventListener("click", () => paymentDrawer.close());
+      paymentDrawer.addEventListener("click", event => {
+        if (event.target === paymentDrawer && !deletePaymentButton.disabled) paymentDrawer.close();
+      });
+      paymentDrawer.addEventListener("cancel", event => {
+        if (deletePaymentButton.disabled) event.preventDefault();
+      });
+      paymentDrawer.addEventListener("close", () => {
+        if (!paymentHistory.contains(document.activeElement)) paymentSearch.focus();
+      });
+      deletePaymentButton.addEventListener("click", deleteSelectedPayment);
     }
 
     // ─── MODAL FUNCTIONS ───────────────────────────────────────────────────────
-    function initTrainerFormModal() {
-      const modal     = document.getElementById('trainerFormModal');
-      const openBtn   = document.getElementById('openTrainerFormBtn');
-      const closeBtn  = document.getElementById('closeTrainerFormBtn');
-      const cancelBtn = document.getElementById('cancelTrainerFormBtn');
-
-      if (!modal) return;
-
-      function openTrainerModal() {
-        modal.classList.add('active');
-        setTimeout(() => document.getElementById('trainerName')?.focus(), 80);
-      }
-      function closeTrainerModal() {
-        modal.classList.remove('active');
-        clearNotice(trainerNotice);
-      }
-
-      if (openBtn)   openBtn.addEventListener('click', openTrainerModal);
-      if (closeBtn)  closeBtn.addEventListener('click', closeTrainerModal);
-      if (cancelBtn) cancelBtn.addEventListener('click', closeTrainerModal);
-      modal.addEventListener('click', e => { if (e.target === modal) closeTrainerModal(); });
-
-      // Auto-close after successful trainer add
-      trainerForm.addEventListener('submit', () => {
-        setTimeout(() => {
-          if (trainerNotice.classList.contains('success')) closeTrainerModal();
-        }, 600);
-      });
-    }
-
     function initPaymentFormModal() {
       const modal     = document.getElementById('paymentFormModal');
       const openBtn   = document.getElementById('openPaymentFormBtn');
@@ -832,75 +1178,20 @@
       });
     }
 
-    function initEnrollmentFormModal() {
-      const modal     = document.getElementById('enrollmentFormModal');
-      const openBtn   = document.getElementById('openEnrollmentFormBtn');
-      const closeBtn  = document.getElementById('closeEnrollmentFormBtn');
-      const cancelBtn = document.getElementById('cancelEnrollmentFormBtn');
-
-      if (!modal) return;
-
-      function openEnrollmentModal() {
-        modal.classList.add('active');
-        // Pre-fill start date to today if blank
-        const startEl = document.getElementById('enrollStartDate');
-        if (startEl && !startEl.value) {
-          startEl.value = new Date().toISOString().split('T')[0];
-        }
-        setTimeout(() => document.getElementById('enrollMemberId')?.focus(), 80);
-      }
-      function closeEnrollmentModal() {
-        modal.classList.remove('active');
-        clearNotice(enrollmentNotice);
-      }
-
-      if (openBtn)   openBtn.addEventListener('click', openEnrollmentModal);
-      if (closeBtn)  closeBtn.addEventListener('click', closeEnrollmentModal);
-      if (cancelBtn) cancelBtn.addEventListener('click', closeEnrollmentModal);
-      modal.addEventListener('click', e => { if (e.target === modal) closeEnrollmentModal(); });
-
-      // Auto-close after successful enrollment
-      enrollmentForm.addEventListener('submit', () => {
-        setTimeout(() => {
-          if (enrollmentNotice.classList.contains('success')) closeEnrollmentModal();
-        }, 600);
-      });
-    }
-
-    function registerRefreshButtons() {
-      const fetchPaymentsBtn = document.getElementById("fetchPaymentsBtn");
-      const fetchEnrollmentsBtn = document.getElementById("fetchEnrollmentsBtn");
-
-      if (fetchPaymentsBtn) {
-        fetchPaymentsBtn.addEventListener("click", async () => {
-          fetchPaymentsBtn.disabled = true;
-          fetchPaymentsBtn.textContent = "Fetching…";
-          const loader = document.getElementById("paymentsLoader");
-          if (loader) loader.style.display = "flex";
-          await fetchPayments();
-          if (loader) loader.style.display = "none";
-          fetchPaymentsBtn.disabled = false;
-          fetchPaymentsBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.95"/></svg> Refresh`;
-        });
-      }
-
-      if (fetchEnrollmentsBtn) {
-        fetchEnrollmentsBtn.addEventListener("click", async () => {
-          fetchEnrollmentsBtn.disabled = true;
-          fetchEnrollmentsBtn.textContent = "Fetching…";
-          const loader = document.getElementById("enrollmentsLoader");
-          if (loader) loader.style.display = "flex";
-          await fetchEnrollments();
-          if (loader) loader.style.display = "none";
-          fetchEnrollmentsBtn.disabled = false;
-          fetchEnrollmentsBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.95"/></svg> Refresh`;
-        });
-      }
-    }
-
     function registerGlobalEscapeKey() {
       document.addEventListener("keydown", e => {
+        if (e.key === "Tab" && sidebar.classList.contains("open")) {
+          const first = tabButtons[0];
+          const last = logoutBtn;
+          const current = document.activeElement;
+          if (!sidebar.contains(current) || (current === first && e.shiftKey) || (current === last && !e.shiftKey)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+          return;
+        }
         if (e.key !== "Escape") return;
+        if (sidebar.classList.contains("open")) setSidebarOpen(false);
         const modals = document.querySelectorAll(".modal-overlay.active, .modal-overlay.show");
         modals.forEach(m => m.classList.remove("active", "show"));
       });
@@ -908,13 +1199,12 @@
 
     // ─── INIT ──────────────────────────────────────────────────────────────────
     async function init() {
-      initTrainerFormModal();
+      loginSubmit.disabled = true;
+      initTrainerDirectory();
       initPaymentFormModal();
-      initEnrollmentFormModal();
-      registerRefreshButtons();
+      registerPaymentHistory();
       registerGlobalEscapeKey();
 
-      plans = [...FALLBACK_PLANS];
       renderPlans();
       populatePlanDropdowns();
       updateDashboardStats();
@@ -923,6 +1213,7 @@
         await MembersModule.init({
           API_BASE,
           MEMBERS_API,
+          apiFetch,
           GYM_ID,
           showToast,
           plans,
@@ -931,19 +1222,21 @@
             updateDashboardStats();
           },
           onPaymentsRefresh: fetchPayments,
-          onEnrollmentsRefresh: fetchEnrollments,
         });
       }
 
-      if (isAuthenticated()) {
-        showApp();
-        if (window.MembersModule) await MembersModule.load();
-        fetchTrainers();
-        fetchPayments();
-        fetchEnrollments();
-        fetchPlans();
-      } else {
+      try {
+        const response = await apiFetch(`${API_BASE}/auth/session`);
+        if (response.ok) startSession();
+        else {
+          showLogin();
+          if (response.status !== 401) showNotice(loginNotice, "Could not check your GymOS session.", "error");
+        }
+      } catch {
         showLogin();
+        showNotice(loginNotice, "Could not reach the GymOS server.", "error");
+      } finally {
+        loginSubmit.disabled = false;
       }
     }
 

@@ -19,12 +19,16 @@
   let config = {};
   let allMembers = [];
   let plans = [];
-  let enrollmentsByMember = new Map();
+  let plansById = new Map();
+  let membershipsByMember = new Map();
   let paymentsByMember = new Map();
   let profileCache = new Map();
   let currentPage = 1;
+  let memberStatusFilter = "all";
   let selectedMemberId = null;
-  let pendingDeleteIdx = null;
+  let pendingDeleteMemberId = null;
+  let pendingManageMemberId = null;
+  let currentMembershipData = null;
   let onMembersUpdate = null;
 
   // ── Utilities ─────────────────────────────────────────────────────────────
@@ -64,6 +68,15 @@
     return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   }
 
+  function toInputDate(val) {
+    if (!val) return "";
+    const raw = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return "";
+    return d.toISOString().slice(0, 10);
+  }
+
   function formatCurrency(val) {
     const n = parseFloat(val);
     if (isNaN(n)) return "—";
@@ -80,13 +93,19 @@
     return Math.ceil((end - today) / (1000 * 60 * 60 * 24));
   }
 
-  /** Derive display status from enrollment data */
-  function membershipStatusMeta(enrollment) {
-    if (!enrollment) {
+  /** Derive display status from membership data */
+  function membershipStatusMeta(membership) {
+    if (!membership) {
       return { key: "no-membership", label: "No Membership", badgeClass: "mem-badge-none" };
     }
-    const s = String(enrollment.status || "").toLowerCase();
-    const endDate = enrollment.end_date;
+    const s = String(membership.status || "").toLowerCase();
+    if (s === "frozen") {
+      return { key: "frozen", label: "Frozen", badgeClass: "mem-badge-frozen" };
+    }
+    if (s === "cancelled" || s === "canceled") {
+      return { key: "cancelled", label: "Cancelled", badgeClass: "mem-badge-cancelled" };
+    }
+    const endDate = membership.end_date;
     if (s === "active") {
       const days = daysRemaining(endDate);
       if (days !== null && days < 0) return { key: "expired", label: "Expired", badgeClass: "mem-badge-expired" };
@@ -94,7 +113,9 @@
       return { key: "active", label: "Active", badgeClass: "mem-badge-active" };
     }
     if (s === "expiring" || s === "expiring soon") return { key: "expiring", label: "Expiring", badgeClass: "mem-badge-expiring" };
-    if (s === "expired" || s === "inactive") return { key: "expired", label: "Expired", badgeClass: "mem-badge-expired" };
+    if (s === "expired" || s === "inactive" || s === "upgraded" || s === "downgraded") {
+      return { key: "expired", label: "Expired", badgeClass: "mem-badge-expired" };
+    }
     return { key: "no-membership", label: "No Membership", badgeClass: "mem-badge-none" };
   }
 
@@ -102,8 +123,8 @@
     return `<span class="mem-badge ${meta.badgeClass}">${escapeHtml(meta.label)}</span>`;
   }
 
-  function getEnrollment(memberId) {
-    return enrollmentsByMember.get(memberId) || null;
+  function getMembership(memberId) {
+    return membershipsByMember.get(memberId) || null;
   }
 
   function getPayment(memberId) {
@@ -112,19 +133,40 @@
 
   function enrichMember(member) {
     const id = member.id || member.member_id;
-    const enrollment = getEnrollment(id);
+    const membership = getMembership(id);
     const payment = getPayment(id);
-    const status = membershipStatusMeta(enrollment);
+    const status = membershipStatusMeta(membership);
+    const plan = plansById.get(String(membership?.plan_id));
     return {
       ...member,
       id,
-      enrollment,
+      membership,
       payment,
       status,
-      planName: enrollment?.plan_name || enrollment?.planName || "—",
-      joinDate: enrollment?.start_date || null,
-      expiryDate: enrollment?.end_date || null,
+      planName: plan?.plan_name || plan?.Plan_Name || membership?.plan_name || membership?.planName || "—",
+      joinDate: membership?.start_date || null,
+      expiryDate: membership?.end_date || null,
     };
+  }
+
+  function getMemberId(member) {
+    if (!member) return null;
+    const id = member.id ?? member.member_id;
+    const parsed = parseInt(id, 10);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function findMemberIndexById(memberId) {
+    return allMembers.findIndex(m => getMemberId(m) === memberId);
+  }
+
+  function parseApiError(status, payload, fallbackMessage) {
+    const apiMsg = payload?.message || payload?.error;
+    if (apiMsg) return String(apiMsg);
+    if (status === 404) return "Endpoint or member not found (404).";
+    if (status === 400) return "Invalid request (400). Please verify input.";
+    if (status >= 500) return "Server/database error. Please try again.";
+    return fallbackMessage;
   }
 
   // ── Form validation ───────────────────────────────────────────────────────
@@ -216,21 +258,28 @@
     return local || global;
   }
 
-  function planMatchesFilter(planName, filter) {
-    if (filter === "all") return true;
-    const name = String(planName || "").toLowerCase();
-    if (filter === "silver") return name.includes("silver");
-    if (filter === "gold") return name.includes("gold");
-    if (filter === "platinum") return name.includes("platinum");
-    if (filter === "custom") {
-      return !name.includes("silver") && !name.includes("gold") && !name.includes("platinum");
-    }
-    return true;
+  function populateMemberPlanFilter() {
+    const filter = $("memPlanFilter");
+    if (!filter) return;
+    const selected = filter.value || "all";
+    const options = plans.map(plan => new Option(
+      plan.plan_name ?? plan.Plan_Name,
+      String(plan.plan_id ?? plan.Plan_ID)
+    ));
+    filter.replaceChildren(new Option("All Plans", "all"), ...options);
+    filter.value = options.some(option => option.value === selected) ? selected : "all";
+    if (filter.value !== selected) currentPage = 1;
+  }
+
+  function updatePlanOptions(newPlans) {
+    plans = newPlans;
+    plansById = new Map(plans.map(plan => [String(plan.plan_id ?? plan.Plan_ID), plan]));
+    populateMemberPlanFilter();
+    populatePlanDropdown();
   }
 
   function getFilteredMembers() {
     const term = getSearchTerm();
-    const statusFilter = $("memStatusFilter")?.value || "all";
     const planFilter = $("memPlanFilter")?.value || "all";
 
     return allMembers
@@ -240,24 +289,46 @@
           m.name, m.phone, m.email, m.planName,
         ].map(v => String(v || "").toLowerCase()).join(" ");
         if (term && !haystack.includes(term)) return false;
-        if (statusFilter !== "all" && m.status.key !== statusFilter) return false;
-        if (!planMatchesFilter(m.planName, planFilter)) return false;
+        if (memberStatusFilter !== "all" && m.status.key !== memberStatusFilter) return false;
+        if (planFilter !== "all" && String(m.membership?.plan_id ?? "") !== planFilter) return false;
         return true;
       });
   }
 
+  function setMemberStatusFilter(status) {
+    const buttons = $("memStatusFilters")?.querySelectorAll("[data-member-status]") || [];
+    memberStatusFilter = status;
+    buttons.forEach(button => {
+      button.setAttribute("aria-pressed", String(button.dataset.memberStatus === status));
+    });
+    currentPage = 1;
+    render();
+  }
+
+  function showMembersFiltered(status, planId = "all") {
+    ["memSearchInput", "memberSearch"].forEach(id => {
+      const input = $(id);
+      if (input) input.value = "";
+    });
+    const filter = $("memPlanFilter");
+    if (filter) filter.value = planId;
+    setMemberStatusFilter(status);
+  }
+
   // ── Statistics ────────────────────────────────────────────────────────────
   function updateStats() {
-    const counts = { active: 0, expiring: 0, expired: 0, "no-membership": 0 };
+    const counts = { all: allMembers.length, expiring: 0 };
     allMembers.forEach(m => {
-      const meta = membershipStatusMeta(getEnrollment(m.id || m.member_id));
+      const meta = membershipStatusMeta(getMembership(m.id || m.member_id));
       counts[meta.key] = (counts[meta.key] || 0) + 1;
     });
-    const set = (id, val) => { const el = $(id); if (el) el.textContent = String(val); };
-    set("memStatActive", counts.active);
-    set("memStatExpiring", counts.expiring);
-    set("memStatExpired", counts.expired);
-    set("memStatNoMembership", counts["no-membership"]);
+    $("memStatusFilters")?.querySelectorAll("[data-member-status]").forEach(button => {
+      button.querySelector(".mem-status-count").textContent = String(counts[button.dataset.memberStatus] || 0);
+    });
+    const shortcutCount = $("dashExpiringCount");
+    if (shortcutCount) {
+      shortcutCount.textContent = `${counts.expiring} due within 30 days`;
+    }
   }
 
   // ── Rendering ─────────────────────────────────────────────────────────────
@@ -265,6 +336,7 @@
     const icons = {
       view: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
       edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+      membership: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/><path d="M6 15h2"/><path d="M10 15h4"/></svg>',
       delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>',
     };
     return icons[type] || "";
@@ -273,8 +345,9 @@
   function renderActionButtons(m) {
     return `<div class="mem-actions">
       <button type="button" class="mem-icon-btn" data-action="view" data-id="${m.id}" data-tooltip="View">${iconSvg("view")}</button>
-      <button type="button" class="mem-icon-btn" data-action="edit" data-idx="${m._idx}" data-tooltip="Edit">${iconSvg("edit")}</button>
-      <button type="button" class="mem-icon-btn mem-icon-danger" data-action="delete" data-idx="${m._idx}" data-tooltip="Delete">${iconSvg("delete")}</button>
+      <button type="button" class="mem-icon-btn" data-action="edit" data-id="${m.id}" data-tooltip="Edit Profile">${iconSvg("edit")}</button>
+      <button type="button" class="mem-icon-btn mem-icon-membership" data-action="membership" data-id="${m.id}" data-tooltip="Manage Membership">${iconSvg("membership")}</button>
+      <button type="button" class="mem-icon-btn mem-icon-danger" data-action="delete" data-id="${m.id}" data-tooltip="Delete">${iconSvg("delete")}</button>
     </div>`;
   }
 
@@ -368,6 +441,9 @@
     const empty = $("memEmpty");
     const term = getSearchTerm();
     const filtered = getFilteredMembers();
+    const announcement = $("memStatusAnnouncement");
+    const resultCount = `${filtered.length} of ${allMembers.length} members shown`;
+    if (announcement && announcement.textContent !== resultCount) announcement.textContent = resultCount;
     const totalPages = Math.ceil(filtered.length / PAGE_SIZE) || 1;
 
     if (currentPage > totalPages) currentPage = totalPages;
@@ -383,7 +459,7 @@
         empty.hidden = false;
         const sub = $("memEmptySub");
         if (sub) {
-          sub.textContent = term || ($("memStatusFilter")?.value !== "all") || ($("memPlanFilter")?.value !== "all")
+          sub.textContent = term || memberStatusFilter !== "all" || ($("memPlanFilter")?.value || "all") !== "all"
             ? "Try adjusting your search or filters."
             : "Add your first member to get started.";
         }
@@ -429,8 +505,9 @@
         e.stopPropagation();
         const action = btn.dataset.action;
         if (action === "view") openDrawer(parseInt(btn.dataset.id, 10));
-        else if (action === "edit") openEditModal(parseInt(btn.dataset.idx, 10));
-        else if (action === "delete") openDeleteModal(parseInt(btn.dataset.idx, 10));
+        else if (action === "edit") openEditModal(parseInt(btn.dataset.id, 10));
+        else if (action === "membership") openManageMembershipModal(parseInt(btn.dataset.id, 10));
+        else if (action === "delete") openDeleteModal(parseInt(btn.dataset.id, 10));
       });
     });
   }
@@ -462,21 +539,21 @@
     return map;
   }
 
-  async function fetchEnrollments() {
+  async function fetchMemberships() {
     try {
-      const res = await fetch(`${config.API_BASE}/enrollments`);
+      const res = await config.apiFetch(`${config.MEMBERS_API}/memberships`);
       if (!res.ok) throw new Error("Failed");
       const json = await res.json();
       const rows = json.data ?? [];
-      enrollmentsByMember = indexLatestByMember(rows, "enrollment_id");
+      membershipsByMember = new Map(rows.map(row => [row.member_id, row]));
     } catch {
-      enrollmentsByMember = new Map();
+      membershipsByMember = new Map();
     }
   }
 
   async function fetchPayments() {
     try {
-      const res = await fetch(`${config.API_BASE}/payments`);
+      const res = await config.apiFetch(`${config.API_BASE}/payments`);
       if (!res.ok) throw new Error("Failed");
       const json = await res.json();
       const rows = json.data ?? [];
@@ -493,8 +570,8 @@
 
     try {
       const [membersRes] = await Promise.all([
-        fetch(`${config.MEMBERS_API}`),
-        fetchEnrollments(),
+        config.apiFetch(`${config.MEMBERS_API}`),
+        fetchMemberships(),
         fetchPayments(),
       ]);
 
@@ -538,6 +615,7 @@
     overlay?.setAttribute("aria-hidden", "false");
     drawer?.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
+    $("memDrawerCloseBtn")?.focus();
 
     loadDrawerProfile(memberId);
   }
@@ -580,21 +658,22 @@
     try {
 
         if (!data) {
-            const res = await fetch(`${config.MEMBERS_API}/${memberId}/profile`);
+            const res = await config.apiFetch(`${config.MEMBERS_API}/${memberId}/profile`);
             const json = await res.json().catch(() => ({}));
 
             if (!res.ok)
                 throw new Error(json.message || "Could not load profile.");
 
             data = json.data;
+            if (selectedMemberId !== memberId) return;
             profileCache.set(memberId, data);
         }
 
-        const { member, enrollment, payment } = data;
+        const { member, enrollment: membership, payment } = data;
 
         const color = avatarColor(member.name);
         const initials = memberInitials(member.name);
-        const status = membershipStatusMeta(enrollment);
+        const status = membershipStatusMeta(membership);
 
         $("memDrawerAvatar").textContent = initials;
         $("memDrawerAvatar").style.background = color;
@@ -609,7 +688,7 @@
             status.label;
 
         $("memDrawerPlanBadge").textContent =
-            enrollment?.plan_name || "No Plan";
+            membership?.plan_name || "No Plan";
 
         $("memDrawerPersonal").innerHTML = [
 
@@ -625,19 +704,19 @@
 
         ].join("");
 
-        if (enrollment) {
+        if (membership) {
 
-            const days = daysRemaining(enrollment.end_date);
+            const days = daysRemaining(membership.end_date);
 
             $("memDrawerMembership").innerHTML = [
 
-                drawerDlRow("Plan", escapeHtml(enrollment.plan_name || "—")),
+                drawerDlRow("Plan", escapeHtml(membership.plan_name || "—")),
 
-                drawerDlRow("Fee", formatCurrency(enrollment.plan_fee)),
+                drawerDlRow("Fee", formatCurrency(membership.plan_fee)),
 
-                drawerDlRow("Join Date", formatDate(enrollment.start_date)),
+                drawerDlRow("Join Date", formatDate(membership.start_date)),
 
-                drawerDlRow("Expiry Date", formatDate(enrollment.end_date)),
+                drawerDlRow("Expiry Date", formatDate(membership.end_date)),
 
                 drawerDlRow(
                     "Remaining Days",
@@ -681,6 +760,7 @@
 
         setTimeout(() => {
 
+            if (selectedMemberId !== memberId) return;
             loader.hidden = true;
 
             content.hidden = false;
@@ -698,6 +778,7 @@
 
     } catch (err) {
 
+        if (selectedMemberId !== memberId) return;
         loader.hidden = true;
 
         error.hidden = false;
@@ -735,7 +816,7 @@
     const sel = $("memberPlanId");
     if (!sel) return;
     const prev = sel.value;
-    sel.innerHTML = '<option value="">Select plan</option>';
+    sel.innerHTML = `<option value="">${plans.length ? "Select plan" : "No plans available"}</option>`;
     plans.forEach(p => {
       const opt = document.createElement("option");
       opt.value = p.plan_id || p.Plan_ID;
@@ -758,15 +839,16 @@
     }
   }
 
-  function openEditModal(idx) {
+  function openEditModal(memberId) {
+    const idx = findMemberIndexById(memberId);
     const m = allMembers[idx];
     if (!m) return;
-    $("editMemberIndex").value = String(idx);
+    $("editMemberIndex").value = String(memberId);
     $("editName").value = m.name || "";
     $("editGender").value = m.gender || "";
     $("editPhone").value = m.phone || "";
     $("editEmail").value = m.email || "";
-    $("editDob").value = m.date_of_birth || m.dob || "";
+    $("editDob").value = toInputDate(m.date_of_birth || m.dob);
     $("editAddress").value = m.address || "";
     openModal("editMemberModal");
     closeDrawer();
@@ -777,45 +859,54 @@
     $("editMemberForm")?.reset();
   }
 
-  function openDeleteModal(idx) {
+  function openDeleteModal(memberId) {
+    const idx = findMemberIndexById(memberId);
     const m = allMembers[idx];
     if (!m) return;
-    pendingDeleteIdx = idx;
+    pendingDeleteMemberId = memberId;
     $("memDeleteName").textContent = m.name || "this member";
     openModal("memDeleteModal");
   }
 
   function closeDeleteModal() {
-    pendingDeleteIdx = null;
+    pendingDeleteMemberId = null;
     closeModal("memDeleteModal");
   }
 
   async function confirmDelete() {
-    if (pendingDeleteIdx == null) return;
-    const member = allMembers[pendingDeleteIdx];
+    if (pendingDeleteMemberId == null) return;
+    const memberIdx = findMemberIndexById(pendingDeleteMemberId);
+    const member = allMembers[memberIdx];
     if (!member) { closeDeleteModal(); return; }
+    const memberId = getMemberId(member);
+    if (!memberId) { closeDeleteModal(); toast("Invalid member ID for delete.", "error"); return; }
 
     const btn = $("memDeleteConfirmBtn");
     setButtonLoading(btn, true, "Deleting…");
     let ok = false;
+    let message = "Member deleted successfully.";
 
-    if (member.id) {
-      try {
-        const res = await fetch(`${config.MEMBERS_API}/${member.id}`, { method: "DELETE" });
-        ok = res.ok;
-      } catch { ok = false; }
-      profileCache.delete(member.id);
+    try {
+      const res = await config.apiFetch(`${config.MEMBERS_API}/${memberId}`, { method: "DELETE" });
+      const body = await res.json().catch(() => ({}));
+      ok = res.ok;
+      if (!ok) message = parseApiError(res.status, body, "Failed to delete member.");
+    } catch {
+      ok = false;
+      message = "Network error: backend unreachable.";
     }
+    profileCache.delete(memberId);
 
-    if (selectedMemberId === member.id) closeDrawer();
+    if (selectedMemberId === memberId) closeDrawer();
     closeDeleteModal();
 
-    await fetchMembers(true);
+    if (ok) {
+      await fetchMembers(true);
+    }
     setButtonLoading(btn, false, "Delete");
-    toast(ok ? "Member deleted successfully." : "Backend unavailable.", ok ? "success" : "error");
+    toast(message, ok ? "success" : "error");
 
     if (config.onPaymentsRefresh) config.onPaymentsRefresh();
-    if (config.onEnrollmentsRefresh) config.onEnrollmentsRefresh();
   }
 
   // ── Form submissions ──────────────────────────────────────────────────────
@@ -868,7 +959,7 @@
     setButtonLoading(submitBtn, true, "Registering…");
 
     try {
-      const res = await fetch(`${config.MEMBERS_API}/register`, {
+      const res = await config.apiFetch(`${config.MEMBERS_API}/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -880,10 +971,9 @@
       form.reset();
       closeAddModal();
       await fetchMembers(true);
-      toast("Member registered with enrollment and payment.");
+      toast("Member registered with membership and payment.");
 
       if (config.onPaymentsRefresh) await config.onPaymentsRefresh();
-      if (config.onEnrollmentsRefresh) await config.onEnrollmentsRefresh();
     } catch (err) {
       showNotice(notice, err.message, "error");
       toast(err.message, "error");
@@ -897,7 +987,8 @@
     const form = $("editMemberForm");
     clearFormErrors(form);
 
-    const idx = parseInt($("editMemberIndex").value || "-1", 10);
+    const memberId = parseInt($("editMemberIndex").value || "-1", 10);
+    const idx = findMemberIndexById(memberId);
     const existing = allMembers[idx];
     if (!existing) { closeEditModal(); return; }
 
@@ -921,36 +1012,278 @@
     const saveBtn = $("saveEditBtn");
     setButtonLoading(saveBtn, true, "Saving…");
     let ok = false;
+    let message = "Member updated successfully.";
 
-    if (existing.id) {
-      try {
-        const res = await fetch(`${config.MEMBERS_API}/${existing.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: updated.name,
-            gender: updated.gender,
-            phone: updated.phone,
-            email: updated.email || null,
-            address: updated.address,
-            date_of_birth: updated.date_of_birth,
-            branch_id: existing.branch_id || 1,
-            gym_id: existing.gym_id || config.GYM_ID,
-          }),
-        });
-        ok = res.ok;
-      } catch { ok = false; }
-      profileCache.delete(existing.id);
+    try {
+      const res = await config.apiFetch(`${config.MEMBERS_API}/${memberId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: updated.name,
+          gender: updated.gender,
+          phone: updated.phone,
+          email: updated.email || null,
+          address: updated.address,
+          date_of_birth: updated.date_of_birth,
+          branch_id: existing.branch_id || 1,
+          gym_id: existing.gym_id || config.GYM_ID,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      ok = res.ok;
+      if (!ok) {
+        message = parseApiError(res.status, body, "Failed to update member.");
+      } else {
+        profileCache.delete(memberId);
+        closeEditModal();
+        await fetchMembers(true);
+      }
+    } catch {
+      ok = false;
+      message = "Network error: backend unreachable.";
+    } finally {
+      setButtonLoading(saveBtn, false, "Save Changes");
     }
 
-    allMembers[idx] = updated;
-    updateStats();
-    render();
-    closeEditModal();
-    if (onMembersUpdate) onMembersUpdate(allMembers);
+    toast(message, ok ? "success" : "error");
+  }
 
-    setButtonLoading(saveBtn, false, "Save Changes");
-    toast(ok ? "Member updated successfully." : "Updated locally — backend unavailable.", ok ? "success" : "error");
+  // ── Manage Membership ─────────────────────────────────────────────────────
+  function populateManagePlanDropdown(selectedPlanId) {
+    const sel = $("mmcPlanId");
+    if (!sel) return;
+    sel.innerHTML = `<option value="">${plans.length ? "Select plan" : "No plans available"}</option>`;
+    plans.forEach(p => {
+      const opt = document.createElement("option");
+      const id = p.plan_id || p.Plan_ID;
+      opt.value = id;
+      opt.textContent = `${p.plan_name || p.Plan_Name} (₹${parseFloat(p.fee || p.Fee || 0).toFixed(0)})`;
+      opt.dataset.fee = String(p.fee || p.Fee || 0);
+      sel.appendChild(opt);
+    });
+    if (selectedPlanId) sel.value = String(selectedPlanId);
+  }
+
+  function getSelectedPlanFee() {
+    const sel = $("mmcPlanId");
+    if (!sel?.value) return 0;
+    const plan = plans.find(p => String(p.plan_id || p.Plan_ID) === sel.value);
+    return parseFloat(plan?.fee || plan?.Fee || 0) || 0;
+  }
+
+  function updatePaymentSummary() {
+    const planPrice = getSelectedPlanFee();
+    const discount = parseFloat($("mmcDiscount")?.value || "0") || 0;
+    const tax = parseFloat($("mmcTax")?.value || "0") || 0;
+    const finalAmt = Math.max(0, planPrice - discount + tax);
+    const priceEl = $("mmcPlanPrice");
+    const finalEl = $("mmcFinalAmount");
+    if (priceEl) priceEl.textContent = formatCurrency(planPrice);
+    if (finalEl) finalEl.textContent = formatCurrency(finalAmt);
+    return finalAmt;
+  }
+
+  function updateManageMembershipSections() {
+    const action = $("mmcAction")?.value || "renew";
+    const showPlan = ["renew", "upgrade", "downgrade"].includes(action);
+    const showDates = ["renew", "upgrade", "downgrade"].includes(action);
+    const showDuration = ["renew", "upgrade", "downgrade"].includes(action);
+    const showPayment = ["renew", "upgrade", "downgrade"].includes(action);
+    const showFreeze = action === "freeze";
+    const showCancel = action === "cancel";
+
+    const setVisible = (id, visible) => {
+      const el = $(id);
+      if (el) el.hidden = !visible;
+    };
+
+    setVisible("mmcPlanSection", showPlan);
+    setVisible("mmcDatesSection", showDates);
+    setVisible("mmcDurationSection", showDuration);
+    setVisible("mmcPaymentSection", showPayment);
+    setVisible("mmcFreezeSection", showFreeze);
+    setVisible("mmcCancelSection", showCancel);
+    setVisible("mmcNotesSection", true);
+
+    const confirmBtn = $("manageMembershipConfirmBtn");
+    if (confirmBtn) {
+      confirmBtn.textContent = {
+        renew: "Renew Membership",
+        cancel: "Confirm Cancellation",
+      }[action] || "Confirm Membership Update";
+      confirmBtn.classList.toggle("mem-btn-danger", action === "cancel");
+      confirmBtn.classList.toggle("mem-btn-primary", action !== "cancel");
+    }
+
+    if (showPlan) updatePaymentSummary();
+  }
+
+  function renderCurrentMembershipSummary(data) {
+    const statusMeta = membershipStatusMeta(data?.enrollment_id ? {
+      status: data.status,
+      end_date: data.end_date,
+    } : null);
+
+    $("mmcPlan").textContent = data?.plan_name || "No Plan";
+    $("mmcStatus").innerHTML = statusBadgeHtml(statusMeta);
+    $("mmcStart").textContent = formatDate(data?.start_date);
+    $("mmcExpiry").textContent = formatDate(data?.end_date);
+    const rem = data?.remaining_days;
+    $("mmcRemaining").textContent = rem == null
+      ? "—"
+      : rem < 0
+        ? "0 days"
+        : `${rem} day${rem === 1 ? "" : "s"}`;
+  }
+
+  async function openManageMembershipModal(memberId) {
+    if (pendingManageMemberId != null) return;
+    pendingManageMemberId = memberId;
+    clearNotice($("manageMembershipNotice"));
+    $("manageMembershipForm")?.reset();
+    $("manageMembershipMemberId").value = String(memberId);
+    $("mmcAction").value = "renew";
+    $("mmcDiscount").value = "0";
+    $("mmcTax").value = "0";
+    $("mmcEffectiveDate").value = new Date().toISOString().slice(0, 10);
+
+    closeDrawer();
+
+    try {
+      const res = await config.apiFetch(`${config.MEMBERS_API}/${memberId}/membership`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Could not load membership.");
+      currentMembershipData = json.data;
+      renderCurrentMembershipSummary(currentMembershipData);
+      populateManagePlanDropdown(currentMembershipData?.plan_id);
+    } catch (err) {
+      currentMembershipData = getMembership(memberId);
+      const membership = currentMembershipData;
+      renderCurrentMembershipSummary(membership ? {
+        plan_name: membership.plan_name || membership.planName,
+        plan_id: membership.plan_id,
+        status: membership.status,
+        start_date: membership.start_date,
+        end_date: membership.end_date,
+        remaining_days: daysRemaining(membership.end_date),
+        enrollment_id: membership.enrollment_id,
+      } : null);
+      populateManagePlanDropdown(membership?.plan_id);
+      showNotice($("manageMembershipNotice"), err.message, "error");
+    }
+
+    updateManageMembershipSections();
+    openModal("manageMembershipModal");
+    $("mmcAction")?.focus();
+  }
+
+  function closeManageMembershipModal() {
+    if ($("manageMembershipConfirmBtn")?.disabled) return;
+    const memberId = pendingManageMemberId;
+    pendingManageMemberId = null;
+    currentMembershipData = null;
+    closeModal("manageMembershipModal");
+    clearNotice($("manageMembershipNotice"));
+    if (memberId != null) openDrawer(memberId);
+  }
+
+  function applyMembershipUpdate(memberId, membership) {
+    membershipsByMember.set(memberId, membership);
+    profileCache.delete(memberId);
+    updateStats();
+    if (onMembersUpdate) onMembersUpdate(allMembers);
+  }
+
+  async function confirmManageMembership() {
+    const btn = $("manageMembershipConfirmBtn");
+    if (pendingManageMemberId == null || btn.disabled) return;
+    const memberId = pendingManageMemberId;
+    const action = $("mmcAction")?.value || "renew";
+    const notice = $("manageMembershipNotice");
+    clearNotice(notice);
+
+    setButtonLoading(btn, true, "Processing…");
+
+    const endpoint = `${config.MEMBERS_API}/${memberId}/${action}`;
+    let payload = { notes: $("mmcNotes")?.value.trim() || null };
+
+    if (action === "renew" || action === "upgrade" || action === "downgrade") {
+      const planId = $("mmcPlanId")?.value;
+      const effectiveDate = $("mmcEffectiveDate")?.value;
+      const duration = $("mmcDuration")?.value;
+      const finalAmount = updatePaymentSummary();
+
+      if (!planId) {
+        setButtonLoading(btn, false);
+        toast("Please select a membership plan.", "error");
+        return;
+      }
+      if (!effectiveDate) {
+        setButtonLoading(btn, false);
+        toast("Please select an effective date.", "error");
+        return;
+      }
+      if (finalAmount <= 0) {
+        setButtonLoading(btn, false);
+        toast("Final amount must be greater than zero.", "error");
+        return;
+      }
+
+      payload = {
+        ...payload,
+        plan_id: parseInt(planId, 10),
+        effective_date: effectiveDate,
+        ...(duration ? { duration_months: Number(duration) } : {}),
+        discount: parseFloat($("mmcDiscount")?.value || "0") || 0,
+        tax: parseFloat($("mmcTax")?.value || "0") || 0,
+        amount: finalAmount,
+        payment_mode: "Cash",
+        payment_date: effectiveDate,
+      };
+    } else if (action === "freeze") {
+      const freezeUntil = $("mmcFreezeUntil")?.value;
+      if (!freezeUntil) {
+        setButtonLoading(btn, false);
+        toast("Please select a freeze-until date.", "error");
+        return;
+      }
+      payload = {
+        ...payload,
+        freeze_until: freezeUntil,
+        reason: $("mmcFreezeReason")?.value.trim() || null,
+      };
+    } else if (action === "cancel") {
+      if (!window.confirm("Cancel this member's membership? Their profile and payment history will be preserved.")) {
+        setButtonLoading(btn, false);
+        return;
+      }
+    }
+
+    let result;
+    try {
+      const res = await config.apiFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.message || "Membership update failed.");
+    } catch (err) {
+      showNotice(notice, err.message, "error");
+      toast(err.message, "error");
+      return;
+    } finally {
+      setButtonLoading(btn, false);
+    }
+
+    if (result.membership) applyMembershipUpdate(memberId, result.membership);
+    closeManageMembershipModal();
+    const expiry = result.membership?.end_date;
+    toast(action === "renew" && expiry
+      ? `Membership renewed. New expiry: ${formatDate(expiry)}.`
+      : result.message || "Membership updated successfully.");
+    await Promise.all([fetchPayments(), config.onPaymentsRefresh?.()]);
+    render();
   }
 
   // ── Event binding ─────────────────────────────────────────────────────────
@@ -975,7 +1308,10 @@
       render();
     });
 
-    $("memStatusFilter")?.addEventListener("change", () => { currentPage = 1; render(); });
+    $("memStatusFilters")?.addEventListener("click", event => {
+      const button = event.target.closest("[data-member-status]");
+      if (button) setMemberStatusFilter(button.dataset.memberStatus);
+    });
     $("memPlanFilter")?.addEventListener("change", () => { currentPage = 1; render(); });
 
     $("memPrevBtn")?.addEventListener("click", () => { if (currentPage > 1) { currentPage--; render(); } });
@@ -989,12 +1325,13 @@
     $("memDrawerCloseFooterBtn")?.addEventListener("click", closeDrawer);
     $("memDrawerOverlay")?.addEventListener("click", closeDrawer);
     $("memDrawerEditBtn")?.addEventListener("click", () => {
-      const idx = allMembers.findIndex(m => (m.id || m.member_id) === selectedMemberId);
-      if (idx >= 0) openEditModal(idx);
+      if (selectedMemberId != null) openEditModal(selectedMemberId);
+    });
+    $("memDrawerManageBtn")?.addEventListener("click", () => {
+      if (selectedMemberId != null) openManageMembershipModal(selectedMemberId);
     });
     $("memDrawerDeleteBtn")?.addEventListener("click", () => {
-      const idx = allMembers.findIndex(m => (m.id || m.member_id) === selectedMemberId);
-      if (idx >= 0) openDeleteModal(idx);
+      if (selectedMemberId != null) openDeleteModal(selectedMemberId);
     });
 
     // Add modal
@@ -1016,10 +1353,23 @@
     $("memDeleteModal")?.addEventListener("click", e => { if (e.target.id === "memDeleteModal") closeDeleteModal(); });
     $("memDeleteConfirmBtn")?.addEventListener("click", confirmDelete);
 
+    // Manage Membership modal
+    $("manageMembershipCloseBtn")?.addEventListener("click", closeManageMembershipModal);
+    $("manageMembershipCancelBtn")?.addEventListener("click", closeManageMembershipModal);
+    $("manageMembershipModal")?.addEventListener("click", e => {
+      if (e.target.id === "manageMembershipModal") closeManageMembershipModal();
+    });
+    $("manageMembershipConfirmBtn")?.addEventListener("click", confirmManageMembership);
+    $("mmcAction")?.addEventListener("change", updateManageMembershipSections);
+    $("mmcPlanId")?.addEventListener("change", updatePaymentSummary);
+    $("mmcDiscount")?.addEventListener("input", updatePaymentSummary);
+    $("mmcTax")?.addEventListener("input", updatePaymentSummary);
+
     // Escape key
     document.addEventListener("keydown", e => {
       if (e.key !== "Escape") return;
-      if ($("memDeleteModal")?.classList.contains("open")) closeDeleteModal();
+      if ($("manageMembershipModal")?.classList.contains("open")) closeManageMembershipModal();
+      else if ($("memDeleteModal")?.classList.contains("open")) closeDeleteModal();
       else if ($("editMemberModal")?.classList.contains("open")) closeEditModal();
       else if ($("memberFormModal")?.classList.contains("open")) closeAddModal();
       else if ($("memDrawer")?.classList.contains("open")) closeDrawer();
@@ -1055,18 +1405,18 @@
   window.MembersModule = {
     async init(options = {}) {
       config = {
-        API_BASE: options.API_BASE || "http://localhost:5001",
-        MEMBERS_API: options.MEMBERS_API || `${options.API_BASE || "http://localhost:5001"}/members`,
+        API_BASE: options.API_BASE ?? "",
+        MEMBERS_API: options.MEMBERS_API ?? `${options.API_BASE ?? ""}/members`,
+        apiFetch: options.apiFetch || ((url, init) => fetch(url, { ...init, credentials: "include" })),
         GYM_ID: options.GYM_ID || 1,
         showToast: options.showToast || (() => {}),
         onPaymentsRefresh: options.onPaymentsRefresh || null,
-        onEnrollmentsRefresh: options.onEnrollmentsRefresh || null,
       };
 
-      plans = options.plans || [];
       onMembersUpdate = options.onMembersUpdate || null;
 
       await mountHTML();
+      updatePlanOptions(options.plans || []);
       bindEvents();
     },
 
@@ -1078,9 +1428,25 @@
       return allMembers;
     },
 
+    showExpiring() {
+      showMembersFiltered("expiring");
+      $("memStatusFilters")?.querySelector('[data-member-status="expiring"]')?.focus();
+    },
+
+    showPlan(planId) {
+      showMembersFiltered("all", String(planId));
+      $("memPlanFilter")?.focus();
+    },
+
     setPlans(newPlans) {
-      plans = newPlans || [];
-      populatePlanDropdown();
+      updatePlanOptions(newPlans || []);
+      profileCache.clear();
+      if (allMembers.length) render();
+      if ($("manageMembershipModal")?.classList.contains("open")) {
+        const planId = $("mmcPlanId").value || currentMembershipData?.plan_id;
+        populateManagePlanDropdown(planId);
+        updatePaymentSummary();
+      }
     },
 
     setSearch(term) {
